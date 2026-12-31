@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Flappy Parrot — Vẹt Uyên Ương Bay Lượn</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="page">
+    <div class="game-wrap">
+      <div class="game-frame" id="gameFrame">
+        <canvas id="gameCanvas" width="420" height="640" aria-label="Game Flappy Parrot"></canvas>
+
+        <!-- Điểm số khi đang chơi -->
+        <div class="score-display" id="scoreDisplay" hidden>0</div>
+
+        <button class="mute-btn" id="muteBtn" type="button" aria-label="Bật/tắt âm thanh" aria-pressed="false">
+          <svg class="icon-sound-on" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M3 9v6h4l5 4V5L7 9H3z" fill="#5b3a29"></path>
+            <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="#5b3a29" stroke-width="2" stroke-linecap="round"></path>
+          </svg>
+          <svg class="icon-sound-off" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" hidden>
+            <path d="M3 9v6h4l5 4V5L7 9H3z" fill="#5b3a29"></path>
+            <path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="#c0392b" stroke-width="2" stroke-linecap="round"></path>
+          </svg>
+        </button>
+
+        <!-- Màn hình START -->
+        <section class="overlay start-screen" id="startScreen" aria-label="Màn hình bắt đầu">
+          <h1 class="game-title">Flappy <span>Parrot</span></h1>
+          <p class="tagline">Chuyến bay của những chú vẹt cưng</p>
+
+          <h2 class="choose-title">Chọn bạn đồng hành</h2>
+          <div class="character-list" role="group" aria-label="Chọn nhân vật">
+            <button type="button" class="char-card" data-character="lovebird" aria-pressed="true">
+              <canvas class="skin-preview" data-preview="lovebird" width="120" height="96"></canvas>
+              <strong>Lovebird</strong>
+              <span class="char-sub">Vẹt Uyên Ương</span>
+              <span class="color-dots" aria-hidden="true">
+                <i style="background:#ffd93d"></i><i style="background:#ff9e9e"></i><i style="background:#fff3d6"></i>
+              </span>
+            </button>
+            <button type="button" class="char-card" data-character="conure" aria-pressed="false">
+              <canvas class="skin-preview" data-preview="conure" width="120" height="96"></canvas>
+              <strong>Conure</strong>
+              <span class="char-sub">Vẹt Mặt Trời</span>
+              <span class="color-dots" aria-hidden="true">
+                <i style="background:#ff9f1c"></i><i style="background:#2fbf71"></i><i style="background:#3a86ff"></i><i style="background:#565656"></i>
+              </span>
+            </button>
+            <button type="button" class="char-card" data-character="quaker" aria-pressed="false">
+              <canvas class="skin-preview" data-preview="quaker" width="120" height="96"></canvas>
+              <strong>Quaker</strong>
+              <span class="char-sub">Vẹt Thầy Tu</span>
+              <span class="color-dots" aria-hidden="true">
+                <i style="background:#8fe3cf"></i><i style="background:#eff3f1"></i><i style="background:#f6b8c1"></i>
+              </span>
+            </button>
+          </div>
+
+          <button type="button" class="primary-btn" id="playBtn">&#9654; Chơi ngay</button>
+          <p class="how-to"><kbd>Space</kbd> / <kbd>&#9650;</kbd> / Chạm màn hình để vỗ cánh</p>
+          <p class="best-score" id="startBestScore">Kỷ lục: 0</p>
+        </section>
+
+        <!-- Màn hình GAME OVER -->
+        <section class="overlay gameover-screen" id="gameOverScreen" aria-label="Màn hình kết thúc" hidden>
+          <div class="gameover-panel">
+            <h2 class="gameover-title">Game Over</h2>
+            <p class="go-sub">Chim bị choáng rồi!</p>
+            <div class="result-card">
+              <div class="result-item">
+                <span>Điểm</span>
+                <strong id="finalScore">0</strong>
+              </div>
+              <div class="result-divider"></div>
+              <div class="result-item">
+                <span>Kỷ lục</span>
+                <strong id="bestScore">0</strong>
+              </div>
+            </div>
+            <p class="new-record" id="newRecord" hidden>&#9733; Kỷ lục mới! &#9733;</p>
+            <button type="button" class="primary-btn" id="restartBtn">Chơi lại</button>
+            <p class="how-to">Nhấn <kbd>Space</kbd> để chơi lại ngay</p>
+          </div>
+        </section>
+      </div>
+
+      <p class="hint">PC: Space / &#9650; / Click &nbsp;&bull;&nbsp; Điện thoại: chạm màn hình</p>
+    </div>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+</html>

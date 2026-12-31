@@ -1,0 +1,1098 @@
+'use strict';
+
+/* ============================================================
+   Flappy Parrot — game.js
+   Tách module: CONFIG / SKINS / STORAGE / AUDIO / STATE /
+   PHYSICS / RENDERER / INPUT
+   ============================================================ */
+
+// ---------- DOM ----------
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const gameFrame = document.getElementById('gameFrame');
+const scoreDisplay = document.getElementById('scoreDisplay');
+const startScreen = document.getElementById('startScreen');
+const gameOverScreen = document.getElementById('gameOverScreen');
+const finalScoreEl = document.getElementById('finalScore');
+const bestScoreEl = document.getElementById('bestScore');
+const newRecordEl = document.getElementById('newRecord');
+const startBestScoreEl = document.getElementById('startBestScore');
+const muteBtn = document.getElementById('muteBtn');
+const playBtn = document.getElementById('playBtn');
+const restartBtn = document.getElementById('restartBtn');
+const charCards = Array.from(document.querySelectorAll('.char-card'));
+
+// ---------- CONFIG ----------
+const CONFIG = {
+  width: 420,
+  height: 640,
+  groundHeight: 84,
+  gravity: 1500,          // px/s^2
+  jumpStrength: -470,     // px/s
+  maxFallSpeed: 880,      // px/s
+  birdX: 92,
+  birdWidth: 48,
+  birdHeight: 38,
+  hitboxScale: 0.86,      // thu nhỏ hitbox ~14% cho công bằng
+  pipeWidth: 74,
+  pipeGap: 170,
+  pipeSpeed: 175,         // px/s
+  pipeSpeedPer10: 14,     // +mỗi 10 điểm
+  maxPipeSpeed: 285,
+  pipeSpacing: 280,       // px bay giữa hai ống
+  startBirdY: 268,
+  restartCooldown: 450,   // ms, tránh Space "dính" sau khi chết
+};
+
+const OUTLINE = '#5b3a29';
+const GROUND_TOP = CONFIG.height - CONFIG.groundHeight;
+
+// ---------- SKINS ----------
+const SKINS = {
+  lovebird: {
+    label: 'Lovebird',
+    body: '#FFD93D',        // vàng chanh
+    belly: '#FFF3AE',
+    face: '#FF9E9E',        // hồng đào
+    cheek: '#FF7B8A',
+    wing: '#FFC531',
+    wingSecondary: '#FFB703',
+    tail: '#FFC531',
+    crest: '#FFD93D',
+    beak: '#FFF3D6',        // mỏ kem
+    beakShadow: '#F0D08F',
+    foot: '#E8833A',
+    scallop: false,
+  },
+  conure: {
+    label: 'Conure',
+    body: '#FF9F1C',        // vàng cam rực
+    belly: '#FFD166',
+    face: '#FFB703',
+    cheek: '#FF6B35',
+    wing: '#2FBF71',        // xanh lá
+    wingSecondary: '#3A86FF', // pha xanh dương
+    tail: '#2FBF71',
+    crest: '#FF6B35',
+    beak: '#565656',        // mỏ xám đen
+    beakShadow: '#3B3B3B',
+    foot: '#8A8A8A',
+    scallop: false,
+  },
+  quaker: {
+    label: 'Quaker',
+    body: '#8FE3CF',        // xanh ngọc pastel
+    belly: '#EFF3F1',       // bụng xám trắng
+    face: '#A8EAD9',
+    cheek: '#F6B8C1',
+    wing: '#63C7B2',
+    wingSecondary: '#4FB3A9',
+    tail: '#63C7B2',
+    crest: '#8FE3CF',
+    beak: '#F6B8C1',        // mỏ hồng da
+    beakShadow: '#E892A2',
+    foot: '#D98C7A',
+    scallop: true,          // vảy cá trên bụng
+  },
+};
+const CHARACTER_IDS = Object.keys(SKINS);
+
+// ---------- STORAGE (an toàn khi mở bằng file://) ----------
+const Storage = {
+  get(key, fallback) {
+    try {
+      const value = window.localStorage.getItem(key);
+      return value === null ? fallback : value;
+    } catch (err) {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    try {
+      window.localStorage.setItem(key, String(value));
+    } catch (err) { /* bỏ qua nếu trình duyệt chặn lưu trữ */ }
+  },
+};
+const KEYS = {
+  character: 'flappyParrotCharacter',
+  highScore: 'flappyParrotHighScore',
+  muted: 'flappyParrotMuted',
+};
+
+// ---------- AUDIO (Web Audio API, tự tổng hợp) ----------
+const AudioFX = (() => {
+  let audioCtx = null;
+  let lastFlapAt = 0;
+  let muted = Storage.get(KEYS.muted, '0') === '1';
+
+  function ensure() {
+    // Chỉ tạo/resume AudioContext sau tương tác thật để tránh warning của trình duyệt
+    const hasActivation = !navigator.userActivation || navigator.userActivation.hasBeenActive;
+    if (!audioCtx) {
+      if (!hasActivation) return null;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      } catch (err) {
+        audioCtx = null;
+      }
+    }
+    if (audioCtx && audioCtx.state === 'suspended' && hasActivation) {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function tone({ type = 'sine', from, to, duration, delay = 0, volume = 0.16 }) {
+    if (muted) return;
+    const ac = ensure();
+    if (!ac) return;
+    try {
+      const t0 = ac.currentTime + delay;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(from, 1), t0);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(to, 1), t0 + duration);
+      gain.gain.setValueAtTime(volume, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.02);
+    } catch (err) { /* âm thanh là phụ trợ, bỏ qua lỗi */ }
+  }
+
+  function updateMuteButton() {
+    const iconOn = muteBtn.querySelector('.icon-sound-on');
+    const iconOff = muteBtn.querySelector('.icon-sound-off');
+    if (iconOn) iconOn.hidden = muted;
+    if (iconOff) iconOff.hidden = !muted;
+    muteBtn.setAttribute('aria-pressed', String(muted));
+    muteBtn.setAttribute('aria-label', muted ? 'Bật âm thanh' : 'Tắt âm thanh');
+  }
+
+  return {
+    ensure,
+    updateMuteButton,
+    isMuted: () => muted,
+    toggleMute() {
+      muted = !muted;
+      Storage.set(KEYS.muted, muted ? '1' : '0');
+      updateMuteButton();
+      if (!muted) this.flap();
+    },
+    flap() {
+      const now = performance.now();
+      if (now - lastFlapAt < 60) return;
+      lastFlapAt = now;
+      tone({ type: 'triangle', from: 540, to: 180, duration: 0.12, volume: 0.14 });
+    },
+    point() {
+      tone({ type: 'sine', from: 987, to: 987, duration: 0.08, volume: 0.16 });
+      tone({ type: 'sine', from: 1318, to: 1318, duration: 0.16, delay: 0.07, volume: 0.16 });
+    },
+    hit() {
+      tone({ type: 'sawtooth', from: 220, to: 45, duration: 0.35, volume: 0.2 });
+      tone({ type: 'sine', from: 95, to: 40, duration: 0.3, delay: 0.02, volume: 0.24 });
+    },
+  };
+})();
+
+// ---------- SPRITE (tùy chọn: assets/<id>.png, không có thì fallback Canvas) ----------
+const sprites = {};
+function tryLoadSprites() {
+  // Fetch chỉ chạy khi qua HTTP(S); mở file:// sẽ dùng bản vẽ Canvas (không sinh lỗi console).
+  if (window.location.protocol === 'file:') return;
+  CHARACTER_IDS.forEach((id) => {
+    const url = 'assets/' + id + '.png';
+    fetch(url, { method: 'HEAD' })
+      .then((res) => {
+        if (!res.ok) return;
+        const img = new Image();
+        img.onload = () => { sprites[id] = img; };
+        img.onerror = () => { delete sprites[id]; };
+        img.src = url;
+      })
+      .catch(() => { /* không có sprite: dùng bản vẽ Canvas */ });
+  });
+}
+
+// ---------- STATE ----------
+const GameState = { START: 'START', PLAYING: 'PLAYING', GAMEOVER: 'GAMEOVER' };
+let gameState = GameState.START;
+let currentCharacter = Storage.get(KEYS.character, 'lovebird');
+if (!SKINS[currentCharacter]) currentCharacter = 'lovebird';
+let highScore = parseInt(Storage.get(KEYS.highScore, '0'), 10) || 0;
+
+let bird = null;
+let pipes = [];
+let clouds = [];
+let score = 0;
+let elapsed = 0;
+let groundOffset = 0;
+let spawnAccumulator = 0;
+let flapTimer = 0;
+let gameOverAt = 0;
+let gameOverTimeout = null;
+let isNewRecord = false;
+
+function createBird() {
+  return {
+    x: CONFIG.birdX,
+    y: CONFIG.startBirdY,
+    velocity: 0,
+    rotation: 0,
+    wingPhase: 0,
+  };
+}
+
+function currentPipeSpeed() {
+  const bonus = Math.floor(score / 10) * CONFIG.pipeSpeedPer10;
+  return Math.min(CONFIG.maxPipeSpeed, CONFIG.pipeSpeed + bonus);
+}
+
+function resetGame() {
+  if (gameOverTimeout) {
+    clearTimeout(gameOverTimeout);
+    gameOverTimeout = null;
+  }
+  bird = createBird();
+  pipes = [];
+  score = 0;
+  flapTimer = 0;
+  isNewRecord = false;
+  spawnAccumulator = CONFIG.pipeSpacing - 210; // ống đầu tiên xuất hiện sớm vừa phải
+  groundOffset = 0;
+  updateScoreDisplay(false);
+}
+
+// ---------- UI ----------
+function updateScoreDisplay(animatePop) {
+  scoreDisplay.textContent = String(score);
+  if (animatePop && typeof scoreDisplay.animate === 'function') {
+    scoreDisplay.animate(
+      [
+        { transform: 'translateX(-50%) scale(1.28)' },
+        { transform: 'translateX(-50%) scale(1)' },
+      ],
+      { duration: 180, easing: 'ease-out' }
+    );
+  }
+}
+
+function updateStartBest() {
+  startBestScoreEl.textContent = 'Kỷ lục: ' + highScore;
+}
+
+function selectCharacter(id) {
+  if (!SKINS[id]) return;
+  currentCharacter = id;
+  Storage.set(KEYS.character, id);
+  charCards.forEach((card) => {
+    const selected = card.dataset.character === id;
+    card.classList.toggle('selected', selected);
+    card.setAttribute('aria-pressed', String(selected));
+  });
+}
+
+function showStartScreen() {
+  gameState = GameState.START;
+  resetGame();
+  startScreen.hidden = false;
+  gameOverScreen.hidden = true;
+  scoreDisplay.hidden = true;
+  updateStartBest();
+}
+
+function startGame() {
+  resetGame();
+  gameState = GameState.PLAYING;
+  startScreen.hidden = true;
+  gameOverScreen.hidden = true;
+  scoreDisplay.hidden = false;
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
+  flap();
+}
+
+function endGame(hitGround) {
+  if (gameState !== GameState.PLAYING) return;
+  gameState = GameState.GAMEOVER;
+  gameOverAt = performance.now();
+  flapTimer = 0;
+  AudioFX.hit();
+
+  if (hitGround) {
+    bird.y = GROUND_TOP - CONFIG.birdHeight / 2 + 5;
+    bird.velocity = 0;
+    bird.rotation = 1.25;
+  } else {
+    bird.velocity = Math.min(bird.velocity, -220); // nảy nhẹ rồi rơi xuống đất
+  }
+
+  isNewRecord = score > highScore && score > 0;
+  if (score > highScore) {
+    highScore = score;
+    Storage.set(KEYS.highScore, highScore);
+  }
+  finalScoreEl.textContent = String(score);
+  bestScoreEl.textContent = String(highScore);
+  newRecordEl.hidden = !isNewRecord;
+  updateStartBest();
+  scoreDisplay.hidden = true;
+
+  // Hiện panel sau một nhịp để người chơi thấy chim choáng/rơi
+  if (gameOverTimeout) clearTimeout(gameOverTimeout);
+  gameOverTimeout = setTimeout(() => {
+    if (gameState === GameState.GAMEOVER) gameOverScreen.hidden = false;
+  }, 450);
+}
+
+// ---------- PHYSICS ----------
+function flap() {
+  if (gameState !== GameState.PLAYING || !bird) return;
+  bird.velocity = CONFIG.jumpStrength;
+  flapTimer = 0.22;
+  AudioFX.flap();
+}
+
+function spawnPipe() {
+  const margin = 58;
+  const minTop = margin;
+  const maxTop = GROUND_TOP - CONFIG.pipeGap - margin;
+  const topH = minTop + Math.random() * Math.max(0, maxTop - minTop);
+  pipes.push({ x: CONFIG.width + 12, topH, passed: false });
+}
+
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function checkCollisions() {
+  const hitW = CONFIG.birdWidth * CONFIG.hitboxScale;
+  const hitH = CONFIG.birdHeight * CONFIG.hitboxScale;
+  const birdRect = {
+    x: bird.x - hitW / 2,
+    y: bird.y - hitH / 2,
+    w: hitW,
+    h: hitH,
+  };
+
+  if (bird.y + hitH / 2 >= GROUND_TOP) {
+    endGame(true);
+    return true;
+  }
+
+  for (const pipe of pipes) {
+    const topRect = { x: pipe.x, y: -8, w: CONFIG.pipeWidth, h: pipe.topH + 8 };
+    const bottomRect = {
+      x: pipe.x,
+      y: pipe.topH + CONFIG.pipeGap,
+      w: CONFIG.pipeWidth,
+      h: GROUND_TOP - (pipe.topH + CONFIG.pipeGap) + 8,
+    };
+    if (rectsOverlap(birdRect, topRect) || rectsOverlap(birdRect, bottomRect)) {
+      endGame(false);
+      return true;
+    }
+  }
+  return false;
+}
+
+function updatePipes(dt, speed) {
+  // Sinh ống theo quãng đường bay (đồng nhất theo tốc độ hiện tại)
+  spawnAccumulator += speed * dt;
+  if (spawnAccumulator >= CONFIG.pipeSpacing) {
+    spawnAccumulator -= CONFIG.pipeSpacing;
+    spawnPipe();
+  }
+
+  const birdRight = bird.x + CONFIG.birdWidth / 2;
+  for (const pipe of pipes) {
+    pipe.x -= speed * dt;
+    if (!pipe.passed && birdRight > pipe.x + CONFIG.pipeWidth / 2) {
+      pipe.passed = true;
+      score += 1;
+      updateScoreDisplay(true);
+      AudioFX.point();
+    }
+  }
+
+  // Xóa ống đã ra khỏi màn hình
+  pipes = pipes.filter((pipe) => pipe.x + CONFIG.pipeWidth > -16);
+}
+
+function updateBirdPlaying(dt) {
+  bird.velocity = Math.min(CONFIG.maxFallSpeed, bird.velocity + CONFIG.gravity * dt);
+  bird.y += bird.velocity * dt;
+
+  // Trần: không cho bay khỏi màn hình
+  const minY = CONFIG.birdHeight / 2;
+  if (bird.y < minY) {
+    bird.y = minY;
+    if (bird.velocity < 0) bird.velocity = 0;
+  }
+
+  if (flapTimer > 0) flapTimer = Math.max(0, flapTimer - dt);
+  const wingSpeed = flapTimer > 0 ? 38 : bird.velocity < 0 ? 24 : bird.velocity > 480 ? 6 : 11;
+  bird.wingPhase += dt * wingSpeed;
+
+  // Xoay mũi: vỗ cánh ngẩng lên, rơi chúi xuống
+  let targetRotation;
+  if (bird.velocity < 0) {
+    targetRotation = -0.38;
+  } else {
+    const dive = Math.min(1, bird.velocity / CONFIG.maxFallSpeed);
+    targetRotation = dive * 1.3;
+  }
+  const lerpRate = bird.velocity < 0 ? 20 : 7;
+  bird.rotation += (targetRotation - bird.rotation) * Math.min(1, lerpRate * dt);
+}
+
+function updateBirdStart(dt) {
+  // Chim idle ở vùng trống phía trên mặt đất (dưới nội dung overlay)
+  bird.y = 502 + Math.sin(elapsed * 2.6) * 9;
+  bird.rotation = Math.sin(elapsed * 2.6 + 0.6) * 0.09;
+  bird.wingPhase += dt * 12;
+}
+
+function updateBirdGameOver(dt) {
+  const floorY = GROUND_TOP - CONFIG.birdHeight / 2 + 5;
+  if (bird.y < floorY) {
+    bird.velocity = Math.min(CONFIG.maxFallSpeed, bird.velocity + CONFIG.gravity * dt);
+    bird.y += bird.velocity * dt;
+    bird.rotation += (1.3 - bird.rotation) * Math.min(1, 6 * dt);
+    if (bird.y >= floorY) {
+      bird.y = floorY;
+      bird.velocity = 0;
+      bird.rotation = 1.3;
+    }
+  } else {
+    bird.rotation += (1.3 - bird.rotation) * Math.min(1, 8 * dt);
+  }
+}
+
+function initClouds() {
+  clouds = [];
+  for (let i = 0; i < 7; i++) {
+    clouds.push({
+      x: Math.random() * CONFIG.width,
+      y: 24 + Math.random() * 170,
+      scale: 0.6 + Math.random() * 0.75,
+      speed: 9 + Math.random() * 14,
+    });
+  }
+}
+
+function updateBackground(dt) {
+  const bgSpeed =
+    gameState === GameState.PLAYING ? currentPipeSpeed() : gameState === GameState.START ? 50 : 0;
+  groundOffset += bgSpeed * dt;
+
+  for (const cloud of clouds) {
+    cloud.x -= cloud.speed * dt;
+    if (cloud.x < -80) {
+      cloud.x = CONFIG.width + 70;
+      cloud.y = 24 + Math.random() * 170;
+      cloud.scale = 0.6 + Math.random() * 0.75;
+    }
+  }
+}
+
+function update(dt) {
+  elapsed += dt;
+  updateBackground(dt);
+  if (!bird) return;
+
+  if (gameState === GameState.START) {
+    updateBirdStart(dt);
+  } else if (gameState === GameState.PLAYING) {
+    updateBirdPlaying(dt);
+    updatePipes(dt, currentPipeSpeed());
+    checkCollisions();
+  } else if (gameState === GameState.GAMEOVER) {
+    updateBirdGameOver(dt);
+  }
+}
+
+// ---------- RENDERER: vẽ chim vẹt ----------
+function getWingAngle(mode, wingPhase) {
+  if (mode === 'hit') return 0.75;
+  if (mode === 'flap') return -0.45 + Math.sin(wingPhase) * 0.8;
+  if (mode === 'dive') return 0.55 + Math.sin(wingPhase * 0.5) * 0.08;
+  return Math.sin(wingPhase) * 0.38 - 0.12; // glide
+}
+
+function drawParrotShape(c, characterId, opts) {
+  const skin = SKINS[characterId] || SKINS.lovebird;
+  const {
+    x = 0, y = 0, width = 48, height = 38,
+    rotation = 0, wingAngle = 0, mode = 'glide', useSprite = true,
+  } = opts;
+
+  c.save();
+  c.translate(x, y);
+  c.rotate(rotation);
+
+  // Sprite ngoài (nếu có tải được) — chuyển động vỗ cánh thể hiện bằng độ nén
+  if (useSprite && sprites[characterId]) {
+    const squash = mode === 'flap' ? 1 + Math.sin(bird ? bird.wingPhase : 0) * 0.05 : 1;
+    c.save();
+    c.scale(1, squash);
+    c.drawImage(sprites[characterId], -width * 0.62, -height * 0.62, width * 1.24, height * 1.24);
+    c.restore();
+    c.restore();
+    return;
+  }
+
+  // Vẽ bằng Canvas 2D theo hệ tọa độ gốc 48x38, đầu hướng sang phải
+  const lw = 48 / width; // giữ độ dày viền ổn định ở mọi cỡ vẽ
+  c.scale(width / 48, height / 38);
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  c.strokeStyle = OUTLINE;
+
+  // Đuôi sau thân
+  [0.22, 0.45, 0.68].forEach((angle) => {
+    c.save();
+    c.translate(-19, 5);
+    c.rotate(angle);
+    c.beginPath();
+    c.ellipse(-9, 0, 11, 3.8, 0, 0, Math.PI * 2);
+    c.fillStyle = skin.tail;
+    c.fill();
+    c.lineWidth = 2.4 * lw;
+    c.stroke();
+    c.restore();
+  });
+
+  // Chân nhỏ dưới thân
+  c.strokeStyle = skin.foot;
+  c.lineWidth = 2.6 * lw;
+  c.beginPath();
+  c.moveTo(1, 15);
+  c.lineTo(1, 19);
+  c.moveTo(8, 15);
+  c.lineTo(8, 19);
+  c.stroke();
+  c.strokeStyle = OUTLINE;
+
+  // Thân
+  c.beginPath();
+  c.ellipse(0, 0, 23, 17.5, 0, 0, Math.PI * 2);
+  c.fillStyle = skin.body;
+  c.fill();
+  c.lineWidth = 3 * lw;
+  c.stroke();
+
+  // Bụng
+  c.beginPath();
+  c.ellipse(5, 6, 12.5, 10, 0, 0, Math.PI * 2);
+  c.fillStyle = skin.belly;
+  c.fill();
+  c.lineWidth = 1.8 * lw;
+  c.stroke();
+
+  // Vảy cá cho Quaker
+  if (skin.scallop) {
+    c.save();
+    c.beginPath();
+    c.ellipse(5, 6, 12.5, 10, 0, 0, Math.PI * 2);
+    c.clip();
+    c.strokeStyle = 'rgba(95, 120, 112, 0.6)';
+    c.lineWidth = 1.7 * lw;
+    [[0, 2], [7, 3], [3, 8], [10, 8], [0, 9]].forEach(([cx, cy]) => {
+      c.beginPath();
+      c.arc(cx, cy, 5, Math.PI * 0.15, Math.PI * 0.85);
+      c.stroke();
+    });
+    c.restore();
+    c.strokeStyle = OUTLINE;
+  }
+
+  // Cánh (xoay quanh khớp vai)
+  c.save();
+  c.translate(-3, -3);
+  c.rotate(wingAngle);
+  c.beginPath();
+  c.ellipse(-11, 3, 17, 9.5, -0.18, 0, Math.PI * 2);
+  c.fillStyle = skin.wing;
+  c.fill();
+  c.lineWidth = 2.8 * lw;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(-13, 4.5, 10, 5, -0.18, 0, Math.PI * 2);
+  c.fillStyle = skin.wingSecondary;
+  c.globalAlpha = 0.85;
+  c.fill();
+  c.globalAlpha = 1;
+  // Nếp lông cánh
+  c.strokeStyle = 'rgba(91, 58, 41, 0.45)';
+  c.lineWidth = 1.6 * lw;
+  c.beginPath();
+  c.moveTo(-22, 1);
+  c.quadraticCurveTo(-14, 6, -8, 4);
+  c.stroke();
+  c.strokeStyle = OUTLINE;
+  c.restore();
+
+  // Mào trên đầu
+  c.save();
+  c.fillStyle = skin.crest;
+  c.lineWidth = 2.4 * lw;
+  c.beginPath();
+  c.ellipse(8, -26, 3.8, 8, -0.55, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  c.beginPath();
+  c.ellipse(15, -27, 3.4, 7.5, 0.15, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  c.restore();
+
+  // Đầu
+  c.beginPath();
+  c.arc(13, -11, 14.5, 0, Math.PI * 2);
+  c.fillStyle = skin.face;
+  c.fill();
+  c.lineWidth = 3 * lw;
+  c.stroke();
+
+  // Trán sáng cho Quaker
+  if (skin.scallop) {
+    c.beginPath();
+    c.ellipse(15, -19, 8, 5.5, 0.25, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    c.fill();
+  }
+
+  // Má hồng
+  c.beginPath();
+  c.ellipse(10, -4, 5, 3.2, 0, 0, Math.PI * 2);
+  c.fillStyle = skin.cheek;
+  c.globalAlpha = 0.55;
+  c.fill();
+  c.globalAlpha = 1;
+
+  // Mắt
+  if (mode === 'hit') {
+    // Mắt X choáng sau khi va chạm
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 3 * lw;
+    c.beginPath();
+    c.moveTo(14, -16);
+    c.lineTo(22, -8);
+    c.moveTo(22, -16);
+    c.lineTo(14, -8);
+    c.stroke();
+  } else {
+    c.beginPath();
+    c.ellipse(18, -12, 6, 6.5, 0, 0, Math.PI * 2);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+    c.lineWidth = 2 * lw;
+    c.stroke();
+    c.beginPath();
+    c.arc(20, -11.5, 3.2, 0, Math.PI * 2);
+    c.fillStyle = '#2B2118';
+    c.fill();
+    c.beginPath();
+    c.arc(21.2, -13, 1.2, 0, Math.PI * 2);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+  }
+
+  // Mỏ trên
+  c.beginPath();
+  c.moveTo(23, -15);
+  c.quadraticCurveTo(35, -13.5, 36.5, -8.5);
+  c.quadraticCurveTo(35, -5, 28, -4.5);
+  c.quadraticCurveTo(24, -5, 23, -9);
+  c.closePath();
+  c.fillStyle = skin.beak;
+  c.fill();
+  c.lineWidth = 2.6 * lw;
+  c.stroke();
+
+  // Mỏ dưới
+  c.beginPath();
+  c.moveTo(24.5, -4.5);
+  c.quadraticCurveTo(31, -4, 31.5, -2);
+  c.quadraticCurveTo(27, -0.5, 24.5, -2.5);
+  c.closePath();
+  c.fillStyle = skin.beakShadow;
+  c.fill();
+  c.lineWidth = 2.2 * lw;
+  c.stroke();
+
+  c.restore();
+}
+
+function drawBird() {
+  if (!bird) return;
+  let mode = 'glide';
+  if (gameState === GameState.GAMEOVER) mode = 'hit';
+  else if (flapTimer > 0) mode = 'flap';
+  else if (bird.velocity > 480) mode = 'dive';
+
+  drawParrotShape(ctx, currentCharacter, {
+    x: bird.x,
+    y: bird.y,
+    width: CONFIG.birdWidth,
+    height: CONFIG.birdHeight,
+    rotation: bird.rotation,
+    wingAngle: getWingAngle(mode, bird.wingPhase),
+    mode,
+  });
+}
+
+function drawPreviews() {
+  document.querySelectorAll('[data-preview]').forEach((previewCanvas) => {
+    const pctx = previewCanvas.getContext('2d');
+    if (!pctx) return;
+    pctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+    drawParrotShape(pctx, previewCanvas.dataset.preview, {
+      x: previewCanvas.width / 2,
+      y: previewCanvas.height / 2 + 4,
+      width: 86,
+      height: 68,
+      rotation: -0.07,
+      wingAngle: -0.45,
+      mode: 'glide',
+      useSprite: false,
+    });
+  });
+}
+
+// ---------- RENDERER: nền & ống ----------
+let skyGradient = null;
+function createSkyGradient() {
+  skyGradient = ctx.createLinearGradient(0, 0, 0, CONFIG.height);
+  skyGradient.addColorStop(0, '#8ED8FF');
+  skyGradient.addColorStop(0.55, '#BDEFFF');
+  skyGradient.addColorStop(1, '#E8FBFF');
+}
+
+function drawSky() {
+  ctx.fillStyle = skyGradient || '#87CEEB';
+  ctx.fillRect(0, 0, CONFIG.width, GROUND_TOP + 2);
+}
+
+function drawSun() {
+  const x = 342;
+  const y = 86;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(elapsed * 0.12);
+  ctx.strokeStyle = 'rgba(255, 217, 61, 0.75)';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 8; i++) {
+    ctx.rotate(Math.PI / 4);
+    ctx.beginPath();
+    ctx.moveTo(0, -36);
+    ctx.lineTo(0, -45);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(x, y, 34, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 243, 176, 0.45)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, 26, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFF3B0';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = OUTLINE;
+  ctx.stroke();
+}
+
+function drawClouds() {
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+  for (const cloud of clouds) {
+    ctx.save();
+    ctx.translate(cloud.x, cloud.y);
+    ctx.scale(cloud.scale, cloud.scale);
+    ctx.beginPath();
+    ctx.arc(0, 0, 20, 0, Math.PI * 2);
+    ctx.arc(20, 3, 15, 0, Math.PI * 2);
+    ctx.arc(-20, 4, 14, 0, Math.PI * 2);
+    ctx.arc(4, -8, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawHills() {
+  const offset = (groundOffset * 0.35) % 200;
+  ctx.fillStyle = '#A9DFF0'; // lớp xa mờ xanh nhạt tạo chiều sâu
+  ctx.globalAlpha = 0.5;
+  for (let x = -200 - offset; x < CONFIG.width + 200; x += 200) {
+    ctx.beginPath();
+    ctx.ellipse(x + 40, GROUND_TOP + 24, 130, 52, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = '#B5E7A8';
+  const offset2 = (groundOffset * 0.55) % 170;
+  for (let x = -170 - offset2; x < CONFIG.width + 170; x += 170) {
+    ctx.beginPath();
+    ctx.ellipse(x, GROUND_TOP + 18, 105, 42, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function roundedRect(x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function drawPipeBody(x, y, w, h, gradient) {
+  if (h <= 0) return;
+  ctx.fillStyle = gradient;
+  ctx.fillRect(x, y, w, h);
+
+  // Vệt sáng
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.fillRect(x + 11, y, 12, h);
+
+  // Đốt tre
+  ctx.strokeStyle = 'rgba(27, 77, 36, 0.5)';
+  ctx.lineWidth = 3;
+  for (let by = y + 30; by < y + h - 4; by += 46) {
+    ctx.beginPath();
+    ctx.moveTo(x + 2, by);
+    ctx.lineTo(x + w - 2, by);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x, y - 2, w, h + 4);
+}
+
+function drawPipeLip(x, y, w, h, gradient) {
+  roundedRect(x, y, w, h, 7);
+  ctx.fillStyle = gradient;
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.fillRect(x + 12, y + 2, 12, h - 4);
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
+function drawPipe(pipe) {
+  const w = CONFIG.pipeWidth;
+  const gradient = ctx.createLinearGradient(pipe.x, 0, pipe.x + w, 0);
+  gradient.addColorStop(0, '#5FBF4D');
+  gradient.addColorStop(0.35, '#8ED081');
+  gradient.addColorStop(0.7, '#4CAF50');
+  gradient.addColorStop(1, '#2E7D32');
+
+  const bottomY = pipe.topH + CONFIG.pipeGap;
+  const lipH = 26;
+  const lipOverhang = 5;
+
+  // Ống trên (miệng ống ở phía khe hở)
+  drawPipeBody(pipe.x, -4, w, pipe.topH - lipH + 4, gradient);
+  drawPipeLip(pipe.x - lipOverhang, pipe.topH - lipH, w + lipOverhang * 2, lipH, gradient);
+
+  // Ống dưới
+  drawPipeBody(pipe.x, bottomY + lipH, w, GROUND_TOP - (bottomY + lipH) + 4, gradient);
+  drawPipeLip(pipe.x - lipOverhang, bottomY, w + lipOverhang * 2, lipH, gradient);
+}
+
+function drawPipes() {
+  for (const pipe of pipes) drawPipe(pipe);
+}
+
+function drawGround() {
+  const y = GROUND_TOP;
+
+  // Đất
+  ctx.fillStyle = '#EBCB8B';
+  ctx.fillRect(0, y + 20, CONFIG.width, CONFIG.groundHeight - 20);
+
+  // Hoa văn cuộn vô hạn
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, y + 20, CONFIG.width, CONFIG.groundHeight - 20);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(184, 140, 80, 0.45)';
+  const stripeSpacing = 48;
+  const stripeOffset = -(groundOffset % stripeSpacing);
+  for (let x = stripeOffset - stripeSpacing; x < CONFIG.width + stripeSpacing; x += stripeSpacing) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + CONFIG.groundHeight);
+    ctx.lineTo(x + 18, y + 20);
+    ctx.lineTo(x + 32, y + 20);
+    ctx.lineTo(x + 14, y + CONFIG.groundHeight);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Sỏi
+  ctx.fillStyle = 'rgba(160, 120, 70, 0.55)';
+  const pebbleOffset = -(groundOffset % 56);
+  for (let x = pebbleOffset; x < CONFIG.width + 56; x += 56) {
+    ctx.beginPath();
+    ctx.ellipse(x + 20, y + 52, 7, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Cỏ
+  ctx.fillStyle = '#74C94F';
+  ctx.fillRect(0, y, CONFIG.width, 22);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.fillRect(0, y, CONFIG.width, 6);
+
+  // Cọng cỏ cuộn theo mặt đất
+  ctx.strokeStyle = '#4E9A32';
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  const grassOffset = -(groundOffset % 34);
+  for (let x = grassOffset; x < CONFIG.width + 34; x += 34) {
+    ctx.beginPath();
+    ctx.moveTo(x + 8, y + 4);
+    ctx.lineTo(x + 5, y - 3);
+    ctx.moveTo(x + 14, y + 4);
+    ctx.lineTo(x + 17, y - 3);
+    ctx.stroke();
+  }
+
+  // Viền trên
+  ctx.fillStyle = OUTLINE;
+  ctx.fillRect(0, y, CONFIG.width, 4);
+}
+
+function drawBirdShadow() {
+  if (!bird) return;
+  const dist = Math.max(0, GROUND_TOP - bird.y);
+  const alpha = Math.max(0.05, 0.22 * (1 - dist / 520));
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(bird.x, GROUND_TOP + 14, 24, 6, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(91, 58, 41,' + alpha.toFixed(3) + ')';
+  ctx.fill();
+  ctx.restore();
+}
+
+function render() {
+  drawSky();
+  drawSun();
+  drawClouds();
+  drawHills();
+  drawPipes();
+  drawGround();
+  drawBirdShadow();
+  drawBird();
+}
+
+// ---------- INPUT ----------
+function handlePrimaryAction() {
+  if (gameState === GameState.START) {
+    startGame();
+  } else if (gameState === GameState.PLAYING) {
+    flap();
+  } else if (gameState === GameState.GAMEOVER) {
+    if (performance.now() - gameOverAt > CONFIG.restartCooldown) startGame();
+  }
+}
+
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Space' || event.code === 'ArrowUp') {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON') {
+      document.activeElement.blur();
+    }
+    handlePrimaryAction();
+  } else if (event.code === 'Enter') {
+    const activeTag = document.activeElement ? document.activeElement.tagName : '';
+    if (activeTag !== 'BUTTON') handlePrimaryAction();
+  }
+});
+
+gameFrame.addEventListener('pointerdown', (event) => {
+  if (event.target.closest('button')) return;
+  if (gameState === GameState.START) return; // ở START phải bấm Chơi ngay
+  event.preventDefault();
+  handlePrimaryAction();
+});
+
+canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+charCards.forEach((card) => {
+  card.addEventListener('click', (event) => {
+    selectCharacter(card.dataset.character);
+    AudioFX.ensure();
+    event.currentTarget.blur();
+  });
+});
+
+playBtn.addEventListener('click', (event) => {
+  AudioFX.ensure();
+  startGame();
+  event.currentTarget.blur();
+});
+
+restartBtn.addEventListener('click', (event) => {
+  AudioFX.ensure();
+  startGame();
+  event.currentTarget.blur();
+});
+
+muteBtn.addEventListener('click', (event) => {
+  AudioFX.toggleMute();
+  event.currentTarget.blur();
+});
+
+// ---------- CANVAS SETUP (mịn theo DPR) ----------
+function fitCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = CONFIG.width * dpr;
+  canvas.height = CONFIG.height * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  createSkyGradient();
+}
+window.addEventListener('resize', fitCanvas);
+
+// ---------- MAIN LOOP (requestAnimationFrame + Delta Time) ----------
+let lastTimestamp = null;
+function loop(timestamp) {
+  requestAnimationFrame(loop);
+  if (lastTimestamp === null) lastTimestamp = timestamp;
+  let dt = (timestamp - lastTimestamp) / 1000;
+  lastTimestamp = timestamp;
+  if (dt < 0) dt = 0;
+  if (dt > 0.05) dt = 0.05; // kẹp dt khi chuyển tab / giật khung hình
+  update(dt);
+  render();
+}
+
+// ---------- INIT ----------
+fitCanvas();
+initClouds();
+selectCharacter(currentCharacter);
+drawPreviews();
+AudioFX.updateMuteButton();
+showStartScreen();
+tryLoadSprites();
+requestAnimationFrame(loop);
