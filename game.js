@@ -16,6 +16,7 @@ const gameOverScreen = document.getElementById('gameOverScreen');
 const finalScoreEl = document.getElementById('finalScore');
 const bestScoreEl = document.getElementById('bestScore');
 const newRecordEl = document.getElementById('newRecord');
+const unlockNoticeEl = document.getElementById('unlockNotice');
 const startBestScoreEl = document.getElementById('startBestScore');
 const muteBtn = document.getElementById('muteBtn');
 const playBtn = document.getElementById('playBtn');
@@ -104,14 +105,43 @@ const SKINS = {
     scallop: true,          // vảy cá trên bụng
     phrases: ['cục ki', 'Hà ơi', 'chào khách'],
   },
+  poodle: {
+    label: 'Đen',
+    body: '#3B3638',        // lông đen
+    belly: '#5A5355',
+    face: '#454043',
+    cheek: '#8A5A68',
+    wing: '#8D8480',        // cánh xám trên lưng
+    wingSecondary: '#B8AFA9',
+    tail: '#3B3638',
+    crest: '#3B3638',
+    beak: '#FF8FA3',
+    beakShadow: '#E86B84',
+    foot: '#3B3638',
+    scallop: false,
+    phrases: ['Gâu', 'Gâu gâu'],
+    unlockAt: 30,           // mở khoá khi kỷ lục >= 30
+    muzzle: '#7D7470',
+    nose: '#171212',
+    ear: '#241F21',
+    collar: '#E63946',
+    tongue: '#FF8FA3',
+  },
 };
 const CHARACTER_IDS = Object.keys(SKINS);
 
 // ---------- ĐỒ ĂN (xuất hiện random, ăn được cộng điểm) ----------
 const FOODS = {
-  seed: { points: 3, label: 'Hạt hướng dương', badge: '#5CB83A' },
-  powder: { points: 5, label: 'Bột', badge: '#FF8C42' },
+  seed: { points: 3, label: 'Hạt hướng dương', badge: '#5CB83A', poodleLabel: 'Xúc xích', poodleBadge: '#E63946' },
+  powder: { points: 5, label: 'Bột', badge: '#FF8C42', poodleLabel: 'Xương', poodleBadge: '#8D6E63' },
 };
+
+// Khi chơi Đen: hạt hướng dương -> xúc xích (+3), bột -> xương (+5)
+function getFoodDef(type) {
+  const base = FOODS[type];
+  if (currentCharacter !== 'poodle') return base;
+  return { points: base.points, label: base.poodleLabel, badge: base.poodleBadge };
+}
 
 // ---------- STORAGE (an toàn khi mở bằng file://) ----------
 const Storage = {
@@ -216,6 +246,10 @@ const AudioFX = (() => {
         // Cam kêu quang quác, to và chói
         tone({ type: 'square', from: 650, to: 280, duration: 0.14, volume: 0.12 });
         tone({ type: 'square', from: 920, to: 350, duration: 0.12, delay: 0.16, volume: 0.1 });
+      } else if (characterId === 'poodle') {
+        // Đen sủa "gâu": hai tiếng ngắn, trầm
+        tone({ type: 'sawtooth', from: 320, to: 130, duration: 0.09, volume: 0.16 });
+        tone({ type: 'sawtooth', from: 340, to: 140, duration: 0.09, delay: 0.13, volume: 0.14 });
       } else if (characterId === 'quaker') {
         // Cục ki kêu líu lo, nhẹ nhàng
         tone({ type: 'sine', from: 880, to: 1320, duration: 0.09, volume: 0.12 });
@@ -267,6 +301,7 @@ let gameState = GameState.START;
 let currentCharacter = Storage.get(KEYS.character, 'lovebird');
 if (!SKINS[currentCharacter]) currentCharacter = 'lovebird';
 let highScore = parseInt(Storage.get(KEYS.highScore, '0'), 10) || 0;
+if ((SKINS[currentCharacter].unlockAt || 0) > highScore) currentCharacter = 'lovebird';
 
 let bird = null;
 let pipes = [];
@@ -355,10 +390,31 @@ function updateScoreDisplay(animatePop) {
 
 function updateStartBest() {
   startBestScoreEl.textContent = 'Kỷ lục: ' + highScore;
+  updateCharacterLocks();
+}
+
+function isCharacterUnlocked(id) {
+  const unlockAt = (SKINS[id] && SKINS[id].unlockAt) || 0;
+  return highScore >= unlockAt;
+}
+
+function updateCharacterLocks() {
+  charCards.forEach((card) => {
+    const id = card.dataset.character;
+    const locked = !isCharacterUnlocked(id);
+    card.classList.toggle('locked', locked);
+    card.setAttribute('aria-disabled', String(locked));
+    const badge = card.querySelector('[data-lock-badge]');
+    if (badge) {
+      badge.hidden = !locked;
+      if (locked) badge.textContent = 'Khoá · ' + highScore + '/' + (SKINS[id].unlockAt || 0);
+    }
+  });
 }
 
 function selectCharacter(id) {
-  if (!SKINS[id]) return;
+  if (!SKINS[id]) return false;
+  if (!isCharacterUnlocked(id)) return false;
   currentCharacter = id;
   Storage.set(KEYS.character, id);
   charCards.forEach((card) => {
@@ -366,6 +422,8 @@ function selectCharacter(id) {
     card.classList.toggle('selected', selected);
     card.setAttribute('aria-pressed', String(selected));
   });
+  updateCharacterLocks();
+  return true;
 }
 
 function showStartScreen() {
@@ -404,14 +462,17 @@ function endGame(hitGround) {
     bird.velocity = Math.min(bird.velocity, -220); // nảy nhẹ rồi rơi xuống đất
   }
 
+  const wasPoodleUnlocked = isCharacterUnlocked('poodle');
   isNewRecord = score > highScore && score > 0;
   if (score > highScore) {
     highScore = score;
     Storage.set(KEYS.highScore, highScore);
   }
+  const justUnlockedPoodle = !wasPoodleUnlocked && isCharacterUnlocked('poodle');
   finalScoreEl.textContent = String(score);
   bestScoreEl.textContent = String(highScore);
   newRecordEl.hidden = !isNewRecord;
+  unlockNoticeEl.hidden = !justUnlockedPoodle;
   updateStartBest();
   scoreDisplay.hidden = true;
 
@@ -777,7 +838,7 @@ function updateStreak(dt) {
 function collectFood(food) {
   food.taken = true;
   foodsCollected += 1;
-  const def = FOODS[food.type];
+  const def = getFoodDef(food.type);
   const prevLevel = getStreakLevel(streakCount);
   streakCount += 1;
   streakTimer = CONFIG.streakWindow;
@@ -900,6 +961,230 @@ function getWingAngle(mode, wingPhase) {
   return Math.sin(wingPhase) * 0.38 - 0.12; // glide
 }
 
+function drawLevelSunglasses(c, lw) {
+  c.beginPath();
+  c.moveTo(11, -14);
+  c.lineTo(2, -17);
+  c.lineWidth = 3 * lw;
+  c.strokeStyle = OUTLINE;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(18, -12, 7, 6, 0, 0, Math.PI * 2);
+  c.fillStyle = '#2B2118';
+  c.fill();
+  c.lineWidth = 2.2 * lw;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(15.5, -14.5, 2.2, 1.4, -0.5, 0, Math.PI * 2);
+  c.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  c.fill();
+}
+
+function drawLevelCrown(c, lw) {
+  c.beginPath();
+  c.moveTo(2, -23);
+  c.lineTo(4, -34);
+  c.lineTo(9, -27);
+  c.lineTo(13, -37);
+  c.lineTo(17, -27);
+  c.lineTo(22, -34);
+  c.lineTo(24, -23);
+  c.closePath();
+  c.fillStyle = '#FFD93D';
+  c.fill();
+  c.lineWidth = 2.5 * lw;
+  c.stroke();
+  const gems = [
+    [7, -28, '#E63946'],
+    [13, -29, '#3A86FF'],
+    [19, -28, '#2FBF71'],
+  ];
+  for (const [gx, gy, color] of gems) {
+    c.beginPath();
+    c.arc(gx, gy, 2, 0, Math.PI * 2);
+    c.fillStyle = color;
+    c.fill();
+  }
+}
+
+// Đen: Poodle đen có cánh — vẽ chó trong cùng hệ tọa độ 48x38 như vẹt
+function drawPoodleLocal(c, lw, skin, wingAngle, mode) {
+  c.strokeStyle = OUTLINE;
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+
+  // Đuôi bông xù vẫy tít sau lưng
+  c.save();
+  c.translate(-20, -4);
+  c.rotate(Math.sin(elapsed * 12) * 0.18);
+  c.fillStyle = skin.body;
+  c.lineWidth = 2.6 * lw;
+  [[-4, -4, 6], [-1, -9, 5], [3, -5, 4.5]].forEach(([x, y, r]) => {
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+  });
+  c.restore();
+
+  // Chân nhỏ thõng xuống + bàn chân
+  c.strokeStyle = skin.body;
+  c.lineWidth = 5 * lw;
+  c.beginPath();
+  c.moveTo(-11, 12);
+  c.lineTo(-13, 19);
+  c.moveTo(11, 12);
+  c.lineTo(13, 19);
+  c.stroke();
+  c.strokeStyle = OUTLINE;
+  c.fillStyle = skin.body;
+  c.lineWidth = 2.2 * lw;
+  [[-13, 20], [13, 20]].forEach(([x, y]) => {
+    c.beginPath();
+    c.ellipse(x, y, 4.5, 3, 0, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+  });
+
+  // Thân đen + bụng xám nhạt + búi lông trên lưng
+  c.beginPath();
+  c.ellipse(0, 0, 23, 17, 0, 0, Math.PI * 2);
+  c.fillStyle = skin.body;
+  c.fill();
+  c.lineWidth = 3 * lw;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(4, 7, 12, 9, 0, 0, Math.PI * 2);
+  c.fillStyle = skin.belly;
+  c.fill();
+  c.lineWidth = 1.8 * lw;
+  c.stroke();
+  c.fillStyle = skin.body;
+  [[-13, -9, 7], [-2, -13, 8], [9, -11, 7]].forEach(([x, y, r]) => {
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fill();
+  });
+
+  // Cánh xám vỗ trên lưng (điểm nhấn "biết bay")
+  c.save();
+  c.translate(-3, -3);
+  c.rotate(wingAngle);
+  c.beginPath();
+  c.ellipse(-11, 3, 17, 9.5, -0.18, 0, Math.PI * 2);
+  c.fillStyle = skin.wing;
+  c.fill();
+  c.lineWidth = 2.8 * lw;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(-13, 4.5, 10, 5, -0.18, 0, Math.PI * 2);
+  c.fillStyle = skin.wingSecondary;
+  c.globalAlpha = 0.85;
+  c.fill();
+  c.globalAlpha = 1;
+  c.strokeStyle = 'rgba(20, 16, 15, 0.5)';
+  c.lineWidth = 1.6 * lw;
+  c.beginPath();
+  c.moveTo(-22, 1);
+  c.quadraticCurveTo(-14, 6, -8, 4);
+  c.stroke();
+  c.strokeStyle = OUTLINE;
+  c.restore();
+
+  // Đầu: búi lông đỉnh đầu kiểu Poodle
+  c.fillStyle = skin.face;
+  c.lineWidth = 2.6 * lw;
+  [[7, -20, 6], [14, -24, 7], [21, -20, 5.5]].forEach(([x, y, r]) => {
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+  });
+  c.beginPath();
+  c.arc(14, -11, 13.5, 0, Math.PI * 2);
+  c.fillStyle = skin.face;
+  c.fill();
+  c.lineWidth = 3 * lw;
+  c.stroke();
+
+  // Vòng cổ đỏ + chuông vàng (vẽ trước tai để tai che một phần tự nhiên)
+  c.beginPath();
+  c.arc(14, -11, 13.5, Math.PI * 0.62, Math.PI * 0.98);
+  c.strokeStyle = skin.collar;
+  c.lineWidth = 5 * lw;
+  c.stroke();
+  c.beginPath();
+  c.arc(10, 5, 3.5, 0, Math.PI * 2);
+  c.fillStyle = '#FFD93D';
+  c.fill();
+  c.strokeStyle = OUTLINE;
+  c.lineWidth = 2 * lw;
+  c.stroke();
+
+  // Tai dài rũ xuống một bên đầu
+  c.save();
+  c.translate(4, -14);
+  c.rotate(0.35 + Math.sin(elapsed * 3) * 0.04);
+  c.beginPath();
+  c.ellipse(0, 7, 6, 11, 0, 0, Math.PI * 2);
+  c.fillStyle = skin.ear;
+  c.fill();
+  c.lineWidth = 2.6 * lw;
+  c.stroke();
+  c.restore();
+
+  // Mõm xám + lưỡi hồng thè ra + mũi đen
+  c.beginPath();
+  c.ellipse(24, -6, 9, 6.5, 0, 0, Math.PI * 2);
+  c.fillStyle = skin.muzzle;
+  c.fill();
+  c.lineWidth = 2.4 * lw;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(28, -1, 3, 4.5, 0.2, 0, Math.PI * 2);
+  c.fillStyle = skin.tongue;
+  c.fill();
+  c.lineWidth = 2 * lw;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(31, -9, 4, 3, 0, 0, Math.PI * 2);
+  c.fillStyle = skin.nose;
+  c.fill();
+  c.lineWidth = 2 * lw;
+  c.stroke();
+  c.beginPath();
+  c.moveTo(27, -4);
+  c.quadraticCurveTo(25, -2, 23, -3);
+  c.stroke();
+
+  // Mắt: trắng + con ngươi, hoặc X khi choáng
+  if (mode === 'hit') {
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 3 * lw;
+    c.beginPath();
+    c.moveTo(14, -17);
+    c.lineTo(22, -9);
+    c.moveTo(22, -17);
+    c.lineTo(14, -9);
+    c.stroke();
+  } else {
+    c.beginPath();
+    c.ellipse(17, -13, 5.5, 6, 0, 0, Math.PI * 2);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+    c.lineWidth = 2 * lw;
+    c.stroke();
+    c.beginPath();
+    c.arc(19, -12, 3, 0, Math.PI * 2);
+    c.fillStyle = '#171212';
+    c.fill();
+    c.beginPath();
+    c.arc(20, -13.5, 1.1, 0, Math.PI * 2);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+  }
+}
+
 function drawParrotShape(c, characterId, opts) {
   const skin = SKINS[characterId] || SKINS.lovebird;
   const {
@@ -958,6 +1243,15 @@ function drawParrotShape(c, characterId, opts) {
       c.fill();
     }
     c.restore();
+  }
+
+  // Đen (Poodle có cánh): vẽ chó thay vẹt — vẫn hưởng hào quang/áo choàng ở trên
+  if (characterId === 'poodle') {
+    drawPoodleLocal(c, lw, skin, wingAngle, mode);
+    if (level >= 2) drawLevelSunglasses(c, lw);
+    if (level >= 3) drawLevelCrown(c, lw);
+    c.restore();
+    return;
   }
 
   // Đuôi sau thân
@@ -1158,52 +1452,10 @@ function drawParrotShape(c, characterId, opts) {
   c.stroke();
 
   // Biến hình Level 2+: kính râm ngầu
-  if (level >= 2) {
-    c.beginPath();
-    c.moveTo(11, -14);
-    c.lineTo(2, -17);
-    c.lineWidth = 3 * lw;
-    c.strokeStyle = OUTLINE;
-    c.stroke();
-    c.beginPath();
-    c.ellipse(18, -12, 7, 6, 0, 0, Math.PI * 2);
-    c.fillStyle = '#2B2118';
-    c.fill();
-    c.lineWidth = 2.2 * lw;
-    c.stroke();
-    c.beginPath();
-    c.ellipse(15.5, -14.5, 2.2, 1.4, -0.5, 0, Math.PI * 2);
-    c.fillStyle = 'rgba(255, 255, 255, 0.75)';
-    c.fill();
-  }
+  if (level >= 2) drawLevelSunglasses(c, lw);
 
   // Biến hình Level 3: vương miện vàng trên đầu
-  if (level >= 3) {
-    c.beginPath();
-    c.moveTo(2, -23);
-    c.lineTo(4, -34);
-    c.lineTo(9, -27);
-    c.lineTo(13, -37);
-    c.lineTo(17, -27);
-    c.lineTo(22, -34);
-    c.lineTo(24, -23);
-    c.closePath();
-    c.fillStyle = '#FFD93D';
-    c.fill();
-    c.lineWidth = 2.5 * lw;
-    c.stroke();
-    const gems = [
-      [7, -28, '#E63946'],
-      [13, -29, '#3A86FF'],
-      [19, -28, '#2FBF71'],
-    ];
-    for (const [gx, gy, color] of gems) {
-      c.beginPath();
-      c.arc(gx, gy, 2, 0, Math.PI * 2);
-      c.fillStyle = color;
-      c.fill();
-    }
-  }
+  if (level >= 3) drawLevelCrown(c, lw);
 
   c.restore();
 }
@@ -1575,6 +1827,69 @@ function easeOutBack(x) {
 }
 
 // ---------- RENDERER: đồ ăn ----------
+function drawSausageShape() {
+  ctx.save();
+  ctx.rotate(-0.35);
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Đầu thắt hai đầu xúc xích
+  ctx.fillStyle = '#A63D33';
+  [-17, 17].forEach((x) => {
+    ctx.beginPath();
+    ctx.ellipse(x, 0, 4, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  // Thân xúc xích
+  roundedRect(-16, -7.5, 32, 15, 7.5);
+  ctx.fillStyle = '#D96C5F';
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Vân nướng chéo
+  ctx.strokeStyle = 'rgba(90, 30, 20, 0.55)';
+  ctx.lineWidth = 2.5;
+  [-6, 2, 10].forEach((x) => {
+    ctx.beginPath();
+    ctx.moveTo(x, -6);
+    ctx.lineTo(x + 4, 6);
+    ctx.stroke();
+  });
+
+  // Vệt sáng
+  ctx.beginPath();
+  ctx.ellipse(-6, -3, 8, 2.5, -0.2, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBoneShape() {
+  ctx.save();
+  ctx.rotate(-0.3);
+  ctx.fillStyle = '#F5EFE0';
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 2.4;
+  ctx.lineJoin = 'round';
+
+  roundedRect(-13, -4.5, 26, 9, 4.5);
+  ctx.fill();
+  ctx.stroke();
+
+  [[-14, -5], [-14, 5], [14, -5], [14, 5]].forEach(([x, y]) => {
+    ctx.beginPath();
+    ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
 function drawSeedShape() {
   function seedPath() {
     ctx.beginPath();
@@ -1653,7 +1968,7 @@ function drawPowderShape() {
 
 function drawFoods() {
   for (const food of foods) {
-    const def = FOODS[food.type];
+    const def = getFoodDef(food.type);
 
     // Quầng sáng thu hút
     ctx.save();
@@ -1667,8 +1982,13 @@ function drawFoods() {
     ctx.save();
     ctx.translate(food.x, food.currentY);
     ctx.rotate(Math.sin(elapsed * 2 + food.phase) * 0.15);
-    if (food.type === 'seed') drawSeedShape();
-    else {
+    if (currentCharacter === 'poodle') {
+      // Đen ăn xúc xích / xương thay hạt hướng dương / bột
+      if (food.type === 'seed') drawSausageShape();
+      else drawBoneShape();
+    } else if (food.type === 'seed') {
+      drawSeedShape();
+    } else {
       ctx.scale(1.3, 1.3);
       drawPowderShape();
     }
@@ -1912,6 +2232,12 @@ canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
 charCards.forEach((card) => {
   card.addEventListener('click', (event) => {
+    if (!isCharacterUnlocked(card.dataset.character)) {
+      card.classList.remove('shake');
+      void card.offsetWidth;
+      card.classList.add('shake');
+      return;
+    }
     selectCharacter(card.dataset.character);
     AudioFX.ensure();
     event.currentTarget.blur();
