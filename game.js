@@ -50,7 +50,7 @@ const GROUND_TOP = CONFIG.height - CONFIG.groundHeight;
 // ---------- SKINS ----------
 const SKINS = {
   lovebird: {
-    label: 'Lovebird',
+    label: 'bép bép',
     body: '#FFD93D',        // vàng chanh
     belly: '#FFF3AE',
     face: '#FF9E9E',        // hồng đào
@@ -65,7 +65,7 @@ const SKINS = {
     scallop: false,
   },
   conure: {
-    label: 'Conure',
+    label: 'Cam',
     body: '#FF9F1C',        // vàng cam rực
     belly: '#FFD166',
     face: '#FFB703',
@@ -80,7 +80,7 @@ const SKINS = {
     scallop: false,
   },
   quaker: {
-    label: 'Quaker',
+    label: 'Cục ki',
     body: '#8FE3CF',        // xanh ngọc pastel
     belly: '#EFF3F1',       // bụng xám trắng
     face: '#A8EAD9',
@@ -594,7 +594,7 @@ function drawParrotShape(c, characterId, opts) {
   c.lineWidth = 1.8 * lw;
   c.stroke();
 
-  // Vảy cá cho Quaker
+  // Vảy cá cho Cục ki
   if (skin.scallop) {
     c.save();
     c.beginPath();
@@ -659,7 +659,7 @@ function drawParrotShape(c, characterId, opts) {
   c.lineWidth = 3 * lw;
   c.stroke();
 
-  // Trán sáng cho Quaker
+  // Trán sáng cho Cục ki
   if (skin.scallop) {
     c.beginPath();
     c.ellipse(15, -19, 8, 5.5, 0.25, 0, Math.PI * 2);
