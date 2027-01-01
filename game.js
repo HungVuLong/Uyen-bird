@@ -42,6 +42,8 @@ const CONFIG = {
   pipeSpacing: 280,       // px bay giữa hai ống
   startBirdY: 268,
   restartCooldown: 450,   // ms, tránh Space "dính" sau khi chết
+  poopInterval: 3,        // giây: cứ 3s chim thả một cục
+  poopGravity: 1250,      // px/s^2
 };
 
 const OUTLINE = '#5b3a29';
@@ -235,6 +237,11 @@ let flapTimer = 0;
 let gameOverAt = 0;
 let gameOverTimeout = null;
 let isNewRecord = false;
+let poops = [];
+let splats = [];
+let splashParticles = [];
+let poopTimer = 0;
+let totalPoopsDropped = 0;
 
 function createBird() {
   return {
@@ -263,6 +270,10 @@ function resetGame() {
   isNewRecord = false;
   spawnAccumulator = CONFIG.pipeSpacing - 210; // ống đầu tiên xuất hiện sớm vừa phải
   groundOffset = 0;
+  poops = [];
+  splats = [];
+  splashParticles = [];
+  poopTimer = 0;
   updateScoreDisplay(false);
 }
 
@@ -473,6 +484,108 @@ function updateBirdGameOver(dt) {
   }
 }
 
+// ---------- HIỆU ỨNG: cứ 3s chim thả một cục (chỉ trang trí, không gây va chạm) ----------
+function spawnPoop() {
+  if (!bird || poops.length >= 10) return;
+  poops.push({
+    x: bird.x - CONFIG.birdWidth / 2 + 4,
+    y: bird.y + CONFIG.birdHeight / 2 - 2,
+    vx: -currentPipeSpeed() * 0.25 - 20,
+    vy: Math.max(-60, Math.min(220, bird.velocity * 0.25)),
+    rotation: (Math.random() - 0.5) * 0.4,
+    spin: (Math.random() - 0.5) * 2.4,
+    scale: 0.9 + Math.random() * 0.25,
+  });
+  totalPoopsDropped += 1;
+}
+
+function spawnSplash(x, y) {
+  for (let i = 0; i < 10; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 40 + Math.random() * 130;
+    splashParticles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 70,
+      r: 1.5 + Math.random() * 2.5,
+      life: 0,
+      maxLife: 0.35 + Math.random() * 0.25,
+    });
+  }
+  if (splashParticles.length > 80) splashParticles.splice(0, splashParticles.length - 80);
+}
+
+function createSplat(x) {
+  const droplets = [];
+  for (let i = 0; i < 6; i++) {
+    droplets.push({
+      dx: (Math.random() - 0.5) * 46,
+      dy: Math.random() * 3,
+      r: 1.5 + Math.random() * 2.5,
+    });
+  }
+  splats.push({ x, life: 0, maxLife: 1.4, droplets });
+  if (splats.length > 10) splats.shift();
+}
+
+function updatePoops(dt) {
+  if (gameState === GameState.PLAYING) {
+    poopTimer += dt;
+    if (poopTimer >= CONFIG.poopInterval) {
+      poopTimer -= CONFIG.poopInterval;
+      spawnPoop();
+    }
+  }
+
+  const speed = gameState === GameState.PLAYING ? currentPipeSpeed() : 0;
+
+  poops = poops.filter((poop) => {
+    poop.vy = Math.min(950, poop.vy + CONFIG.poopGravity * dt);
+    poop.x += poop.vx * dt;
+    poop.y += poop.vy * dt;
+    poop.rotation += poop.spin * dt;
+
+    if (poop.y + 10 >= GROUND_TOP) {
+      createSplat(poop.x);
+      spawnSplash(poop.x, GROUND_TOP - 2);
+      return false;
+    }
+
+    const poopRect = { x: poop.x - 8, y: poop.y - 8, w: 16, h: 18 };
+    for (const pipe of pipes) {
+      const topRect = { x: pipe.x, y: -8, w: CONFIG.pipeWidth, h: pipe.topH + 8 };
+      const bottomRect = {
+        x: pipe.x,
+        y: pipe.topH + CONFIG.pipeGap,
+        w: CONFIG.pipeWidth,
+        h: GROUND_TOP - (pipe.topH + CONFIG.pipeGap) + 8,
+      };
+      if (rectsOverlap(poopRect, topRect) || rectsOverlap(poopRect, bottomRect)) {
+        spawnSplash(poop.x, poop.y + 8);
+        return false;
+      }
+    }
+
+    return poop.x > -30 && poop.y < GROUND_TOP;
+  });
+
+  splats = splats.filter((splat) => {
+    splat.life += dt;
+    splat.x -= speed * dt;
+    return splat.life < splat.maxLife && splat.x > -40;
+  });
+
+  splashParticles = splashParticles.filter((particle) => {
+    particle.life += dt;
+    particle.vy += 900 * dt;
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+    if (gameState === GameState.PLAYING) particle.x -= speed * 0.4 * dt;
+    return particle.life < particle.maxLife;
+  });
+}
+
 function initClouds() {
   clouds = [];
   for (let i = 0; i < 7; i++) {
@@ -511,8 +624,10 @@ function update(dt) {
     updateBirdPlaying(dt);
     updatePipes(dt, currentPipeSpeed());
     checkCollisions();
+    updatePoops(dt);
   } else if (gameState === GameState.GAMEOVER) {
     updateBirdGameOver(dt);
+    updatePoops(dt);
   }
 }
 
@@ -982,6 +1097,98 @@ function drawGround() {
   ctx.fillRect(0, y, CONFIG.width, 4);
 }
 
+// ---------- RENDERER: cục thả từ chim ----------
+function drawPoopShape(poop) {
+  ctx.save();
+  ctx.translate(poop.x, poop.y);
+  ctx.rotate(poop.rotation);
+  ctx.scale(poop.scale, poop.scale);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 2.2;
+
+  const blobs = [
+    [0, 6, 10, 7],
+    [0, -1, 7.5, 6],
+    [0, -7, 4.6, 4.6],
+    [-1.5, -11, 2.6, 2.6],
+  ];
+  ctx.fillStyle = '#9C6B30';
+  for (const [bx, by, rx, ry] of blobs) {
+    ctx.beginPath();
+    ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const [bx, by, rx, ry] of blobs) {
+    ctx.beginPath();
+    ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Bóng tối dưới đáy + vệt sáng
+  ctx.beginPath();
+  ctx.ellipse(0, 8, 8, 3.2, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(80, 50, 18, 0.35)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(-4, 0, 2.4, 5, 0.3, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.fill();
+
+  // Mặt ngộ nghĩnh
+  ctx.fillStyle = '#3A2410';
+  ctx.beginPath();
+  ctx.arc(-3, -1, 1.4, 0, Math.PI * 2);
+  ctx.arc(3, -1, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#3A2410';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(0, 0.5, 3, Math.PI * 0.15, Math.PI * 0.85);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawPoops() {
+  for (const poop of poops) drawPoopShape(poop);
+
+  for (const particle of splashParticles) {
+    const alpha = Math.max(0, 1 - particle.life / particle.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(particle.x, particle.y, particle.r, 0, Math.PI * 2);
+    ctx.fillStyle = '#9C6B30';
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawSplats() {
+  for (const splat of splats) {
+    const alpha = Math.max(0, 0.85 * (1 - splat.life / splat.maxLife));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#8D5A2B';
+    ctx.beginPath();
+    ctx.ellipse(splat.x, GROUND_TOP + 3, 15, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#A9713D';
+    ctx.beginPath();
+    ctx.ellipse(splat.x - 3, GROUND_TOP + 2, 8, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8D5A2B';
+    for (const droplet of splat.droplets) {
+      ctx.beginPath();
+      ctx.arc(splat.x + droplet.dx, GROUND_TOP + 3 + droplet.dy, droplet.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
 function drawBirdShadow() {
   if (!bird) return;
   const dist = Math.max(0, GROUND_TOP - bird.y);
@@ -1001,6 +1208,8 @@ function render() {
   drawHills();
   drawPipes();
   drawGround();
+  drawSplats();
+  drawPoops();
   drawBirdShadow();
   drawBird();
 }
