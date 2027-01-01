@@ -48,6 +48,7 @@ const CONFIG = {
   speechDuration: 1.7,    // giây bong bóng lời thoại tồn tại
   foodChancePerPipe: 0.3, // tỉ lệ mỗi ống mang theo đồ ăn
   seedChance: 0.65,       // tỉ lệ đồ ăn là hạt hướng dương (còn lại là bột)
+  streakWindow: 6,        // giây ăn đồ ăn tiếp theo để giữ / tăng streak
 };
 
 const OUTLINE = '#5b3a29';
@@ -231,6 +232,13 @@ const AudioFX = (() => {
       tone({ type: 'sine', from: 1318, to: 1318, duration: 0.09, delay: 0.06, volume: 0.14 });
       tone({ type: 'sine', from: 1568, to: 1568, duration: 0.16, delay: 0.12, volume: 0.14 });
     },
+    transform() {
+      // Lên Level streak: quét đi lên + chuông lấp lánh
+      tone({ type: 'sawtooth', from: 200, to: 900, duration: 0.25, volume: 0.1 });
+      tone({ type: 'sine', from: 880, to: 880, duration: 0.1, delay: 0.18, volume: 0.14 });
+      tone({ type: 'sine', from: 1174, to: 1174, duration: 0.1, delay: 0.27, volume: 0.14 });
+      tone({ type: 'sine', from: 1568, to: 1568, duration: 0.2, delay: 0.36, volume: 0.14 });
+    },
   };
 })();
 
@@ -284,6 +292,9 @@ let popups = [];
 let sparkles = [];
 let totalFoodsSpawned = 0;
 let foodsCollected = 0;
+let streakCount = 0;
+let streakTimer = 0;
+let streakBanner = null;
 
 function createBird() {
   return {
@@ -322,6 +333,9 @@ function resetGame() {
   foods = [];
   popups = [];
   sparkles = [];
+  streakCount = 0;
+  streakTimer = 0;
+  streakBanner = null;
   updateScoreDisplay(false);
 }
 
@@ -702,10 +716,71 @@ function spawnSparkles(x, y, type) {
   if (sparkles.length > 80) sparkles.splice(0, sparkles.length - 80);
 }
 
+// ---------- STREAK: ăn đồ ăn liên tiếp -> biến hình Level 2 / 3 ----------
+function getStreakLevel(count) {
+  if (count >= 3) return 3;
+  if (count === 2) return 2;
+  return 1;
+}
+
+function resetStreak(missed) {
+  const hadLevel = getStreakLevel(streakCount);
+  streakCount = 0;
+  streakTimer = 0;
+  if (hadLevel >= 2 && bird) {
+    popups.push({
+      x: bird.x + 34,
+      y: bird.y - 34,
+      text: missed ? 'MẤT STREAK!' : 'STREAK KẾT THÚC',
+      color: '#E63946',
+      life: 0,
+      maxLife: 0.9,
+    });
+    if (popups.length > 6) popups.shift();
+  }
+}
+
+function updateStreak(dt) {
+  if (gameState === GameState.PLAYING) {
+    if (streakCount > 0) {
+      streakTimer -= dt;
+      if (streakTimer <= 0) resetStreak(false);
+    }
+
+    // Vệt sparkles sau chim khi đã biến hình
+    const level = getStreakLevel(streakCount);
+    if (level >= 2 && bird && Math.random() < dt * 28) {
+      const colors =
+        level >= 3
+          ? ['#FFD93D', '#FF8C42', '#FF6B9D', '#4CC9F0']
+          : ['#FF8C42', '#FFD93D'];
+      sparkles.push({
+        x: bird.x - 24,
+        y: bird.y + 6 + (Math.random() - 0.5) * 12,
+        vx: -60 - Math.random() * 60,
+        vy: (Math.random() - 0.5) * 50,
+        r: 2 + Math.random() * 2.5,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        life: 0,
+        maxLife: 0.5 + Math.random() * 0.3,
+      });
+      if (sparkles.length > 80) sparkles.splice(0, sparkles.length - 80);
+    }
+  }
+
+  if (streakBanner) {
+    streakBanner.life += dt;
+    if (streakBanner.life >= streakBanner.maxLife) streakBanner = null;
+  }
+}
+
 function collectFood(food) {
   food.taken = true;
   foodsCollected += 1;
   const def = FOODS[food.type];
+  const prevLevel = getStreakLevel(streakCount);
+  streakCount += 1;
+  streakTimer = CONFIG.streakWindow;
   score += def.points;
   updateScoreDisplay(true);
   popups.push({
@@ -718,8 +793,17 @@ function collectFood(food) {
   });
   if (popups.length > 6) popups.shift();
   spawnSparkles(food.x, food.currentY, food.type);
-  if (food.type === 'powder') AudioFX.bonus();
-  else AudioFX.point();
+
+  const newLevel = getStreakLevel(streakCount);
+  if (newLevel > prevLevel) {
+    streakBanner = { level: newLevel, life: 0, maxLife: 1.5 };
+    spawnSparkles(bird.x, bird.y, 'powder');
+    AudioFX.transform();
+  } else if (food.type === 'powder') {
+    AudioFX.bonus();
+  } else {
+    AudioFX.point();
+  }
 }
 
 function updateFoods(dt, speed, canCollect) {
@@ -735,7 +819,11 @@ function updateFoods(dt, speed, canCollect) {
         return false;
       }
     }
-    return food.x > -30;
+    if (food.x <= -30) {
+      if (canCollect) resetStreak(true); // bỏ lỡ đồ ăn -> mất streak
+      return false;
+    }
+    return true;
   });
 
   popups = popups.filter((popup) => {
@@ -794,11 +882,13 @@ function update(dt) {
     updatePoops(dt);
     updateSpeech(dt);
     updateFoods(dt, currentPipeSpeed(), true);
+    updateStreak(dt);
   } else if (gameState === GameState.GAMEOVER) {
     updateBirdGameOver(dt);
     updatePoops(dt);
     updateSpeech(dt);
     updateFoods(dt, 0, false);
+    updateStreak(dt);
   }
 }
 
@@ -814,7 +904,7 @@ function drawParrotShape(c, characterId, opts) {
   const skin = SKINS[characterId] || SKINS.lovebird;
   const {
     x = 0, y = 0, width = 48, height = 38,
-    rotation = 0, wingAngle = 0, mode = 'glide', useSprite = true,
+    rotation = 0, wingAngle = 0, mode = 'glide', useSprite = true, level = 1,
   } = opts;
 
   c.save();
@@ -839,6 +929,37 @@ function drawParrotShape(c, characterId, opts) {
   c.lineCap = 'round';
   c.strokeStyle = OUTLINE;
 
+  // Biến hình Level 2/3: hào quang sau lưng chim
+  if (level >= 2) {
+    c.save();
+    if (level >= 3) {
+      c.rotate(elapsed * 2.2);
+      const rayColors = [
+        'rgba(255,140,40,0.45)',
+        'rgba(255,215,0,0.45)',
+        'rgba(255,80,120,0.4)',
+        'rgba(80,180,255,0.4)',
+      ];
+      for (let i = 0; i < 8; i++) {
+        c.rotate(Math.PI / 4);
+        c.beginPath();
+        c.moveTo(-6, -26);
+        c.lineTo(6, -26);
+        c.lineTo(0, -41);
+        c.closePath();
+        c.fillStyle = rayColors[i % rayColors.length];
+        c.fill();
+      }
+    } else {
+      const pulse = 1 + Math.sin(elapsed * 10) * 0.08;
+      c.beginPath();
+      c.ellipse(-4, 2, 34 * pulse, 22 * pulse, 0, 0, Math.PI * 2);
+      c.fillStyle = 'rgba(255,140,40,0.45)';
+      c.fill();
+    }
+    c.restore();
+  }
+
   // Đuôi sau thân
   [0.22, 0.45, 0.68].forEach((angle) => {
     c.save();
@@ -852,6 +973,30 @@ function drawParrotShape(c, characterId, opts) {
     c.stroke();
     c.restore();
   });
+
+  // Biến hình Level 2/3: áo choàng bay sau thân (vẽ trên đuôi, dưới thân)
+  if (level >= 2) {
+    const wave = Math.sin(elapsed * 10) * 3 * (level >= 3 ? 1.5 : 1);
+    c.beginPath();
+    c.moveTo(6, -12);
+    c.quadraticCurveTo(-24, -8 + wave, -52, 2 + wave * 1.4);
+    c.quadraticCurveTo(-30, 13 + wave, -6, 15);
+    c.quadraticCurveTo(4, 7, 6, -12);
+    c.closePath();
+    c.fillStyle = level >= 3 ? '#7B2CBF' : '#E63946';
+    c.fill();
+    c.lineWidth = 3 * lw;
+    c.stroke();
+    if (level >= 3) {
+      c.beginPath();
+      c.moveTo(-50, 3 + wave * 1.4);
+      c.quadraticCurveTo(-30, 13 + wave, -8, 14);
+      c.strokeStyle = '#FFD93D';
+      c.lineWidth = 2.5 * lw;
+      c.stroke();
+      c.strokeStyle = OUTLINE;
+    }
+  }
 
   // Chân nhỏ dưới thân
   c.strokeStyle = skin.foot;
@@ -1012,6 +1157,54 @@ function drawParrotShape(c, characterId, opts) {
   c.lineWidth = 2.2 * lw;
   c.stroke();
 
+  // Biến hình Level 2+: kính râm ngầu
+  if (level >= 2) {
+    c.beginPath();
+    c.moveTo(11, -14);
+    c.lineTo(2, -17);
+    c.lineWidth = 3 * lw;
+    c.strokeStyle = OUTLINE;
+    c.stroke();
+    c.beginPath();
+    c.ellipse(18, -12, 7, 6, 0, 0, Math.PI * 2);
+    c.fillStyle = '#2B2118';
+    c.fill();
+    c.lineWidth = 2.2 * lw;
+    c.stroke();
+    c.beginPath();
+    c.ellipse(15.5, -14.5, 2.2, 1.4, -0.5, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    c.fill();
+  }
+
+  // Biến hình Level 3: vương miện vàng trên đầu
+  if (level >= 3) {
+    c.beginPath();
+    c.moveTo(2, -23);
+    c.lineTo(4, -34);
+    c.lineTo(9, -27);
+    c.lineTo(13, -37);
+    c.lineTo(17, -27);
+    c.lineTo(22, -34);
+    c.lineTo(24, -23);
+    c.closePath();
+    c.fillStyle = '#FFD93D';
+    c.fill();
+    c.lineWidth = 2.5 * lw;
+    c.stroke();
+    const gems = [
+      [7, -28, '#E63946'],
+      [13, -29, '#3A86FF'],
+      [19, -28, '#2FBF71'],
+    ];
+    for (const [gx, gy, color] of gems) {
+      c.beginPath();
+      c.arc(gx, gy, 2, 0, Math.PI * 2);
+      c.fillStyle = color;
+      c.fill();
+    }
+  }
+
   c.restore();
 }
 
@@ -1022,14 +1215,17 @@ function drawBird() {
   else if (flapTimer > 0) mode = 'flap';
   else if (bird.velocity > 480) mode = 'dive';
 
+  const level = getStreakLevel(streakCount);
+  const levelScale = [1, 1, 1.15, 1.3][level];
   drawParrotShape(ctx, currentCharacter, {
     x: bird.x,
     y: bird.y,
-    width: CONFIG.birdWidth,
-    height: CONFIG.birdHeight,
+    width: CONFIG.birdWidth * levelScale,
+    height: CONFIG.birdHeight * levelScale,
     rotation: bird.rotation,
     wingAngle: getWingAngle(mode, bird.wingPhase),
     mode,
+    level,
   });
 }
 
@@ -1524,6 +1720,78 @@ function drawPopups() {
   }
 }
 
+// ---------- RENDERER: HUD streak + banner biến hình ----------
+function drawStreakHud() {
+  if (streakCount < 1 || gameState === GameState.START) return;
+  const level = getStreakLevel(streakCount);
+  const color = level >= 3 ? '#FFB703' : level === 2 ? '#FF8C42' : '#7BC950';
+  const label = 'STREAK x' + streakCount + '  •  LEVEL ' + level;
+
+  ctx.save();
+  ctx.translate(CONFIG.width / 2, 92);
+  const pulse = 1 + Math.sin(elapsed * 8) * 0.05;
+  ctx.scale(pulse, pulse);
+
+  ctx.font = '800 16px "Segoe UI", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 5;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = OUTLINE;
+  ctx.strokeText(label, 0, 0);
+  ctx.fillStyle = color;
+  ctx.fillText(label, 0, 0);
+
+  // Thanh thời gian giữ streak
+  const barW = 110;
+  const barH = 6;
+  const ratio = Math.max(0, Math.min(1, streakTimer / CONFIG.streakWindow));
+  roundedRect(-barW / 2, 11, barW, barH, 3);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.fill();
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  if (ratio > 0) {
+    roundedRect(-barW / 2, 11, barW * ratio, barH, 3);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawStreakBanner() {
+  if (!streakBanner) return;
+  const level = streakBanner.level;
+  const color = level >= 3 ? '#FFB703' : '#FF8C42';
+  const pop = streakBanner.life < 0.22 ? Math.max(0.01, easeOutBack(streakBanner.life / 0.22)) : 1;
+  const remain = streakBanner.maxLife - streakBanner.life;
+  const alpha = remain < 0.4 ? Math.max(0, remain / 0.4) : 1;
+
+  ctx.save();
+  ctx.translate(CONFIG.width / 2, 168);
+  ctx.rotate(Math.sin(streakBanner.life * 6) * 0.03);
+  ctx.scale(pop, pop);
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+
+  ctx.font = '900 36px "Segoe UI", Arial, sans-serif';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = OUTLINE;
+  ctx.strokeText('LEVEL ' + level + '!', 0, 0);
+  ctx.fillStyle = color;
+  ctx.fillText('LEVEL ' + level + '!', 0, 0);
+
+  ctx.font = '800 16px "Segoe UI", Arial, sans-serif';
+  ctx.lineWidth = 5;
+  ctx.strokeText(SKINS[currentCharacter].label + ' biến hình!', 0, 30);
+  ctx.fillStyle = '#FFFDF5';
+  ctx.fillText(SKINS[currentCharacter].label + ' biến hình!', 0, 30);
+  ctx.restore();
+}
+
 function drawSpeechBubble() {
   if (!bird || !currentSpeech) return;
 
@@ -1604,6 +1872,8 @@ function render() {
   drawBird();
   drawPopups();
   drawSpeechBubble();
+  drawStreakHud();
+  drawStreakBanner();
 }
 
 // ---------- INPUT ----------
