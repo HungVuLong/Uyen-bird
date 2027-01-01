@@ -19,8 +19,10 @@ const newRecordEl = document.getElementById('newRecord');
 const unlockNoticeEl = document.getElementById('unlockNotice');
 const startBestScoreEl = document.getElementById('startBestScore');
 const muteBtn = document.getElementById('muteBtn');
+const homeBtn = document.getElementById('homeBtn');
 const playBtn = document.getElementById('playBtn');
 const restartBtn = document.getElementById('restartBtn');
+const gameOverHomeBtn = document.getElementById('gameOverHomeBtn');
 const charCards = Array.from(document.querySelectorAll('.char-card'));
 
 // ---------- CONFIG ----------
@@ -432,7 +434,24 @@ function showStartScreen() {
   startScreen.hidden = false;
   gameOverScreen.hidden = true;
   scoreDisplay.hidden = true;
+  homeBtn.hidden = true;
   updateStartBest();
+}
+
+function saveHighScoreIfNeeded() {
+  if (score > highScore) {
+    highScore = score;
+    Storage.set(KEYS.highScore, highScore);
+  }
+}
+
+// Về màn hình chính: giữ nguyên kỷ lục (đang chơi dở vượt kỷ lục cũng lưu luôn)
+function goHome() {
+  if (gameState === GameState.PLAYING) saveHighScoreIfNeeded();
+  showStartScreen();
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
 }
 
 function startGame() {
@@ -441,6 +460,7 @@ function startGame() {
   startScreen.hidden = true;
   gameOverScreen.hidden = true;
   scoreDisplay.hidden = false;
+  homeBtn.hidden = false;
   if (document.activeElement && typeof document.activeElement.blur === 'function') {
     document.activeElement.blur();
   }
@@ -464,10 +484,7 @@ function endGame(hitGround) {
 
   const wasPoodleUnlocked = isCharacterUnlocked('poodle');
   isNewRecord = score > highScore && score > 0;
-  if (score > highScore) {
-    highScore = score;
-    Storage.set(KEYS.highScore, highScore);
-  }
+  saveHighScoreIfNeeded();
   const justUnlockedPoodle = !wasPoodleUnlocked && isCharacterUnlocked('poodle');
   finalScoreEl.textContent = String(score);
   bestScoreEl.textContent = String(highScore);
@@ -2215,6 +2232,8 @@ window.addEventListener('keydown', (event) => {
       document.activeElement.blur();
     }
     handlePrimaryAction();
+  } else if (event.code === 'Escape') {
+    if (gameState !== GameState.START) goHome();
   } else if (event.code === 'Enter') {
     const activeTag = document.activeElement ? document.activeElement.tagName : '';
     if (activeTag !== 'BUTTON') handlePrimaryAction();
@@ -2258,6 +2277,16 @@ restartBtn.addEventListener('click', (event) => {
 
 muteBtn.addEventListener('click', (event) => {
   AudioFX.toggleMute();
+  event.currentTarget.blur();
+});
+
+homeBtn.addEventListener('click', (event) => {
+  goHome();
+  event.currentTarget.blur();
+});
+
+gameOverHomeBtn.addEventListener('click', (event) => {
+  goHome();
   event.currentTarget.blur();
 });
 

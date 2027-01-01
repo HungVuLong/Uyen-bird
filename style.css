@@ -104,9 +104,15 @@ body {
   box-shadow: 0 0 0 #5b3a29;
 }
 
+.home-btn {
+  right: auto;
+  left: 10px;
+}
+
 .mute-btn:focus-visible,
 .char-card:focus-visible,
-.primary-btn:focus-visible {
+.primary-btn:focus-visible,
+.secondary-btn:focus-visible {
   outline: 3px solid #ff8c42;
   outline-offset: 2px;
 }
@@ -297,6 +303,30 @@ body {
 
 .primary-btn:active {
   transform: translateY(4px);
+  box-shadow: 0 1px 0 #5b3a29;
+}
+
+.secondary-btn {
+  padding: 10px 24px;
+  border: 3px solid #5b3a29;
+  border-radius: 999px;
+  background: #fff8e7;
+  color: #5b3a29;
+  font-family: inherit;
+  font-size: clamp(14px, 4vw, 16px);
+  font-weight: 800;
+  box-shadow: 0 4px 0 #5b3a29;
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease;
+}
+
+.secondary-btn:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.secondary-btn:active {
+  transform: translateY(3px);
   box-shadow: 0 1px 0 #5b3a29;
 }
 

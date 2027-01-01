@@ -15,6 +15,12 @@
         <!-- Điểm số khi đang chơi -->
         <div class="score-display" id="scoreDisplay" hidden>0</div>
 
+        <button class="mute-btn home-btn" id="homeBtn" type="button" aria-label="Về màn hình chính" hidden>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M12 3 L21 11 V21 H14 V15 H10 V21 H3 V11 Z" fill="#5b3a29"></path>
+          </svg>
+        </button>
+
         <button class="mute-btn" id="muteBtn" type="button" aria-label="Bật/tắt âm thanh" aria-pressed="false">
           <svg class="icon-sound-on" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
             <path d="M3 9v6h4l5 4V5L7 9H3z" fill="#5b3a29"></path>
@@ -92,6 +98,7 @@
             <p class="new-record" id="newRecord" hidden>&#9733; Kỷ lục mới! &#9733;</p>
             <p class="new-record unlock-notice" id="unlockNotice" hidden>&#9733; Đen đã mở khoá! &#9733;</p>
             <button type="button" class="primary-btn" id="restartBtn">Chơi lại</button>
+            <button type="button" class="secondary-btn" id="gameOverHomeBtn">Về màn hình chính</button>
             <p class="how-to">Nhấn <kbd>Space</kbd> để chơi lại ngay</p>
           </div>
         </section>
