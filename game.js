@@ -46,6 +46,8 @@ const CONFIG = {
   poopGravity: 1250,      // px/s^2
   speechInterval: 2,      // giây: cứ 2s chim kêu một lần
   speechDuration: 1.7,    // giây bong bóng lời thoại tồn tại
+  foodChancePerPipe: 0.3, // tỉ lệ mỗi ống mang theo đồ ăn
+  seedChance: 0.65,       // tỉ lệ đồ ăn là hạt hướng dương (còn lại là bột)
 };
 
 const OUTLINE = '#5b3a29';
@@ -103,6 +105,12 @@ const SKINS = {
   },
 };
 const CHARACTER_IDS = Object.keys(SKINS);
+
+// ---------- ĐỒ ĂN (xuất hiện random, ăn được cộng điểm) ----------
+const FOODS = {
+  seed: { points: 3, label: 'Hạt hướng dương', badge: '#5CB83A' },
+  powder: { points: 5, label: 'Bột', badge: '#FF8C42' },
+};
 
 // ---------- STORAGE (an toàn khi mở bằng file://) ----------
 const Storage = {
@@ -217,6 +225,12 @@ const AudioFX = (() => {
         tone({ type: 'sine', from: 1500, to: 1150, duration: 0.07, delay: 0.09, volume: 0.12 });
       }
     },
+    bonus() {
+      // Ăn Bột (+5): arpeggio lấp lánh đi lên
+      tone({ type: 'sine', from: 1046, to: 1046, duration: 0.09, volume: 0.14 });
+      tone({ type: 'sine', from: 1318, to: 1318, duration: 0.09, delay: 0.06, volume: 0.14 });
+      tone({ type: 'sine', from: 1568, to: 1568, duration: 0.16, delay: 0.12, volume: 0.14 });
+    },
   };
 })();
 
@@ -265,6 +279,11 @@ let totalPoopsDropped = 0;
 let speechTimer = 0;
 let currentSpeech = null;
 let lastSpeechText = '';
+let foods = [];
+let popups = [];
+let sparkles = [];
+let totalFoodsSpawned = 0;
+let foodsCollected = 0;
 
 function createBird() {
   return {
@@ -300,6 +319,9 @@ function resetGame() {
   speechTimer = 0;
   currentSpeech = null;
   lastSpeechText = '';
+  foods = [];
+  popups = [];
+  sparkles = [];
   updateScoreDisplay(false);
 }
 
@@ -400,21 +422,27 @@ function spawnPipe() {
   const maxTop = GROUND_TOP - CONFIG.pipeGap - margin;
   const topH = minTop + Math.random() * Math.max(0, maxTop - minTop);
   pipes.push({ x: CONFIG.width + 12, topH, passed: false });
+  spawnFoodForPipe(pipes[pipes.length - 1]);
 }
 
 function rectsOverlap(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-function checkCollisions() {
+function getBirdHitRect() {
   const hitW = CONFIG.birdWidth * CONFIG.hitboxScale;
   const hitH = CONFIG.birdHeight * CONFIG.hitboxScale;
-  const birdRect = {
+  return {
     x: bird.x - hitW / 2,
     y: bird.y - hitH / 2,
     w: hitW,
     h: hitH,
   };
+}
+
+function checkCollisions() {
+  const birdRect = getBirdHitRect();
+  const hitH = birdRect.h;
 
   if (bird.y + hitH / 2 >= GROUND_TOP) {
     endGame(true);
@@ -639,6 +667,92 @@ function updateSpeech(dt) {
   }
 }
 
+// ---------- ĐỒ ĂN RANDOM: gắn theo ống, ăn được cộng điểm ----------
+function spawnFoodForPipe(pipe) {
+  if (Math.random() >= CONFIG.foodChancePerPipe) return;
+  const type = Math.random() < CONFIG.seedChance ? 'seed' : 'powder';
+  const y = pipe.topH + CONFIG.pipeGap / 2 + (Math.random() - 0.5) * 52;
+  foods.push({
+    x: pipe.x + CONFIG.pipeWidth / 2,
+    y,
+    currentY: y,
+    type,
+    phase: Math.random() * Math.PI * 2,
+    taken: false,
+  });
+  totalFoodsSpawned += 1;
+}
+
+function spawnSparkles(x, y, type) {
+  const colors = type === 'powder' ? ['#FFB35C', '#FFD93D', '#FFFFFF'] : ['#FFD93D', '#7BC950', '#FFF3B0'];
+  for (let i = 0; i < 10; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 30 + Math.random() * 110;
+    sparkles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 60,
+      r: 2 + Math.random() * 2,
+      color: colors[i % colors.length],
+      life: 0,
+      maxLife: 0.5 + Math.random() * 0.3,
+    });
+  }
+  if (sparkles.length > 80) sparkles.splice(0, sparkles.length - 80);
+}
+
+function collectFood(food) {
+  food.taken = true;
+  foodsCollected += 1;
+  const def = FOODS[food.type];
+  score += def.points;
+  updateScoreDisplay(true);
+  popups.push({
+    x: food.x,
+    y: food.currentY - 16,
+    text: '+' + def.points,
+    color: def.badge,
+    life: 0,
+    maxLife: 0.9,
+  });
+  if (popups.length > 6) popups.shift();
+  spawnSparkles(food.x, food.currentY, food.type);
+  if (food.type === 'powder') AudioFX.bonus();
+  else AudioFX.point();
+}
+
+function updateFoods(dt, speed, canCollect) {
+  const birdRect = getBirdHitRect();
+  foods = foods.filter((food) => {
+    if (food.taken) return false;
+    food.x -= speed * dt;
+    food.currentY = food.y + Math.sin(elapsed * 3 + food.phase) * 4;
+    if (canCollect) {
+      const foodRect = { x: food.x - 14, y: food.currentY - 14, w: 28, h: 28 };
+      if (rectsOverlap(birdRect, foodRect)) {
+        collectFood(food);
+        return false;
+      }
+    }
+    return food.x > -30;
+  });
+
+  popups = popups.filter((popup) => {
+    popup.life += dt;
+    popup.y -= 42 * dt;
+    return popup.life < popup.maxLife;
+  });
+
+  sparkles = sparkles.filter((sparkle) => {
+    sparkle.life += dt;
+    sparkle.vy -= 120 * dt;
+    sparkle.x += (sparkle.vx - speed * 0.3) * dt;
+    sparkle.y += sparkle.vy * dt;
+    return sparkle.life < sparkle.maxLife;
+  });
+}
+
 function initClouds() {
   clouds = [];
   for (let i = 0; i < 7; i++) {
@@ -679,10 +793,12 @@ function update(dt) {
     checkCollisions();
     updatePoops(dt);
     updateSpeech(dt);
+    updateFoods(dt, currentPipeSpeed(), true);
   } else if (gameState === GameState.GAMEOVER) {
     updateBirdGameOver(dt);
     updatePoops(dt);
     updateSpeech(dt);
+    updateFoods(dt, 0, false);
   }
 }
 
@@ -1262,6 +1378,152 @@ function easeOutBack(x) {
   return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 }
 
+// ---------- RENDERER: đồ ăn ----------
+function drawSeedShape() {
+  function seedPath() {
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.quadraticCurveTo(9, -5, 7, 5);
+    ctx.quadraticCurveTo(5, 12, 0, 13);
+    ctx.quadraticCurveTo(-5, 12, -7, 5);
+    ctx.quadraticCurveTo(-9, -5, 0, -13);
+    ctx.closePath();
+  }
+  seedPath();
+  ctx.fillStyle = '#5A3A22';
+  ctx.fill();
+
+  ctx.save();
+  seedPath();
+  ctx.clip();
+  ctx.strokeStyle = '#F5E6C8';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  [-4.5, 0, 4.5].forEach((x) => {
+    ctx.beginPath();
+    ctx.moveTo(x, -13);
+    ctx.quadraticCurveTo(x * 1.4, 0, x, 13);
+    ctx.stroke();
+  });
+  ctx.beginPath();
+  ctx.ellipse(-3, -2, 2, 5, 0.3, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.fill();
+  ctx.restore();
+
+  seedPath();
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+}
+
+function drawPowderShape() {
+  // Đám bụi bột mờ quanh đống bột
+  ctx.fillStyle = 'rgba(255, 248, 225, 0.85)';
+  [[-11, 1, 4], [11, -1, 4], [0, -10, 4]].forEach(([x, y, r]) => {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Đống bột ba tầng
+  const layers = [
+    [0, 7, 13, 6.5],
+    [0, 2, 9.5, 5.5],
+    [0, -3, 5.5, 4.5],
+  ];
+  ctx.fillStyle = '#EFE3C8';
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 2.2;
+  for (const [x, y, rx, ry] of layers) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Hạt lấm chấm + vệt sáng
+  ctx.fillStyle = '#B08954';
+  [[-5, 4], [3, 6], [0, -1], [5, 1]].forEach(([x, y]) => {
+    ctx.beginPath();
+    ctx.arc(x, y, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.beginPath();
+  ctx.ellipse(-3, -5, 2.4, 1.6, 0.4, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+  ctx.fill();
+}
+
+function drawFoods() {
+  for (const food of foods) {
+    const def = FOODS[food.type];
+
+    // Quầng sáng thu hút
+    ctx.save();
+    ctx.globalAlpha = 0.2 + 0.08 * Math.sin(elapsed * 4 + food.phase);
+    ctx.beginPath();
+    ctx.arc(food.x, food.currentY, 21, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFD93D';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(food.x, food.currentY);
+    ctx.rotate(Math.sin(elapsed * 2 + food.phase) * 0.15);
+    if (food.type === 'seed') drawSeedShape();
+    else {
+      ctx.scale(1.3, 1.3);
+      drawPowderShape();
+    }
+
+    // Huy hiệu điểm thưởng
+    ctx.beginPath();
+    ctx.arc(13, -13, 10, 0, Math.PI * 2);
+    ctx.fillStyle = def.badge;
+    ctx.fill();
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 10px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('+' + def.points, 13, -12);
+    ctx.restore();
+  }
+}
+
+function drawSparkles() {
+  for (const sparkle of sparkles) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - sparkle.life / sparkle.maxLife);
+    ctx.beginPath();
+    ctx.arc(sparkle.x, sparkle.y, sparkle.r, 0, Math.PI * 2);
+    ctx.fillStyle = sparkle.color;
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawPopups() {
+  for (const popup of popups) {
+    const alpha = Math.max(0, 1 - popup.life / popup.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '800 20px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(popup.text, popup.x, popup.y);
+    ctx.fillStyle = popup.color;
+    ctx.fillText(popup.text, popup.x, popup.y);
+    ctx.restore();
+  }
+}
+
 function drawSpeechBubble() {
   if (!bird || !currentSpeech) return;
 
@@ -1336,8 +1598,11 @@ function render() {
   drawGround();
   drawSplats();
   drawPoops();
+  drawFoods();
+  drawSparkles();
   drawBirdShadow();
   drawBird();
+  drawPopups();
   drawSpeechBubble();
 }
 
