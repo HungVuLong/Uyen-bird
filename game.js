@@ -44,6 +44,8 @@ const CONFIG = {
   restartCooldown: 450,   // ms, tránh Space "dính" sau khi chết
   poopInterval: 3,        // giây: cứ 3s chim thả một cục
   poopGravity: 1250,      // px/s^2
+  speechInterval: 2,      // giây: cứ 2s chim kêu một lần
+  speechDuration: 1.7,    // giây bong bóng lời thoại tồn tại
 };
 
 const OUTLINE = '#5b3a29';
@@ -65,6 +67,7 @@ const SKINS = {
     beakShadow: '#F0D08F',
     foot: '#E8833A',
     scallop: false,
+    phrases: ['ĐỒ ĂN CỦA TAO'],
   },
   conure: {
     label: 'Cam',
@@ -80,6 +83,7 @@ const SKINS = {
     beakShadow: '#3B3B3B',
     foot: '#8A8A8A',
     scallop: false,
+    phrases: ['Kẹc', 'Két'],
   },
   quaker: {
     label: 'Cục ki',
@@ -95,6 +99,7 @@ const SKINS = {
     beakShadow: '#E892A2',
     foot: '#D98C7A',
     scallop: true,          // vảy cá trên bụng
+    phrases: ['cục ki', 'Hà ơi', 'chào khách'],
   },
 };
 const CHARACTER_IDS = Object.keys(SKINS);
@@ -197,6 +202,21 @@ const AudioFX = (() => {
       tone({ type: 'sawtooth', from: 220, to: 45, duration: 0.35, volume: 0.2 });
       tone({ type: 'sine', from: 95, to: 40, duration: 0.3, delay: 0.02, volume: 0.24 });
     },
+    chirp(characterId) {
+      if (characterId === 'conure') {
+        // Cam kêu quang quác, to và chói
+        tone({ type: 'square', from: 650, to: 280, duration: 0.14, volume: 0.12 });
+        tone({ type: 'square', from: 920, to: 350, duration: 0.12, delay: 0.16, volume: 0.1 });
+      } else if (characterId === 'quaker') {
+        // Cục ki kêu líu lo, nhẹ nhàng
+        tone({ type: 'sine', from: 880, to: 1320, duration: 0.09, volume: 0.12 });
+        tone({ type: 'sine', from: 990, to: 1480, duration: 0.09, delay: 0.12, volume: 0.1 });
+      } else {
+        // bép bép kêu chíp chíp thanh cao
+        tone({ type: 'sine', from: 1500, to: 1150, duration: 0.07, volume: 0.12 });
+        tone({ type: 'sine', from: 1500, to: 1150, duration: 0.07, delay: 0.09, volume: 0.12 });
+      }
+    },
   };
 })();
 
@@ -242,6 +262,9 @@ let splats = [];
 let splashParticles = [];
 let poopTimer = 0;
 let totalPoopsDropped = 0;
+let speechTimer = 0;
+let currentSpeech = null;
+let lastSpeechText = '';
 
 function createBird() {
   return {
@@ -274,6 +297,9 @@ function resetGame() {
   splats = [];
   splashParticles = [];
   poopTimer = 0;
+  speechTimer = 0;
+  currentSpeech = null;
+  lastSpeechText = '';
   updateScoreDisplay(false);
 }
 
@@ -586,6 +612,33 @@ function updatePoops(dt) {
   });
 }
 
+// ---------- HIỆU ỨNG: cứ 2s chim kêu + hiện bong bóng chữ trên đầu ----------
+function sayPhrase() {
+  const phrases = (SKINS[currentCharacter] && SKINS[currentCharacter].phrases) || [];
+  if (!phrases.length) return;
+  let text = phrases[0];
+  do {
+    text = phrases[Math.floor(Math.random() * phrases.length)];
+  } while (phrases.length > 1 && text === lastSpeechText);
+  lastSpeechText = text;
+  currentSpeech = { text, life: 0, maxLife: CONFIG.speechDuration };
+  AudioFX.chirp(currentCharacter);
+}
+
+function updateSpeech(dt) {
+  if (gameState === GameState.PLAYING) {
+    speechTimer += dt;
+    if (speechTimer >= CONFIG.speechInterval) {
+      speechTimer -= CONFIG.speechInterval;
+      sayPhrase();
+    }
+  }
+  if (currentSpeech) {
+    currentSpeech.life += dt;
+    if (currentSpeech.life >= currentSpeech.maxLife) currentSpeech = null;
+  }
+}
+
 function initClouds() {
   clouds = [];
   for (let i = 0; i < 7; i++) {
@@ -625,9 +678,11 @@ function update(dt) {
     updatePipes(dt, currentPipeSpeed());
     checkCollisions();
     updatePoops(dt);
+    updateSpeech(dt);
   } else if (gameState === GameState.GAMEOVER) {
     updateBirdGameOver(dt);
     updatePoops(dt);
+    updateSpeech(dt);
   }
 }
 
@@ -1201,6 +1256,77 @@ function drawBirdShadow() {
   ctx.restore();
 }
 
+function easeOutBack(x) {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+}
+
+function drawSpeechBubble() {
+  if (!bird || !currentSpeech) return;
+
+  const fontSize = currentSpeech.text.length > 14 ? 13 : 15;
+  ctx.font = '800 ' + fontSize + 'px "Segoe UI", Arial, sans-serif';
+  const textWidth = ctx.measureText(currentSpeech.text).width;
+  const bubbleW = textWidth + 28;
+  const bubbleH = 34;
+
+  let centerX = bird.x + 6;
+  centerX = Math.max(bubbleW / 2 + 6, Math.min(CONFIG.width - bubbleW / 2 - 6, centerX));
+
+  let centerY = bird.y - 56;
+  let below = false;
+  if (centerY - bubbleH / 2 < 8) {
+    centerY = bird.y + 54;
+    below = true;
+  }
+
+  const life = currentSpeech.life;
+  const pop = life < 0.18 ? Math.max(0.01, easeOutBack(life / 0.18)) : 1;
+  const fadeOut = Math.max(0, currentSpeech.maxLife - life);
+  const alpha = fadeOut < 0.35 ? fadeOut / 0.35 : 1;
+
+  ctx.save();
+  ctx.translate(centerX, centerY);
+  ctx.rotate(Math.sin(life * 6) * 0.03);
+  ctx.scale(pop, pop);
+  ctx.globalAlpha = alpha;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Đuôi bong bóng hướng về đầu chim
+  ctx.beginPath();
+  if (below) {
+    ctx.moveTo(-8, -bubbleH / 2 + 2);
+    ctx.lineTo(6, -bubbleH / 2 + 2);
+    ctx.lineTo(-2, -bubbleH / 2 - 12);
+  } else {
+    ctx.moveTo(-8, bubbleH / 2 - 2);
+    ctx.lineTo(6, bubbleH / 2 - 2);
+    ctx.lineTo(-2, bubbleH / 2 + 12);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#FFFDF5';
+  ctx.fill();
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Thân bong bóng
+  roundedRect(-bubbleW / 2, -bubbleH / 2, bubbleW, bubbleH, 12);
+  ctx.fillStyle = '#FFFDF5';
+  ctx.fill();
+  ctx.stroke();
+
+  // Chữ
+  ctx.fillStyle = OUTLINE;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(currentSpeech.text, 0, 1);
+
+  ctx.restore();
+}
+
 function render() {
   drawSky();
   drawSun();
@@ -1212,6 +1338,7 @@ function render() {
   drawPoops();
   drawBirdShadow();
   drawBird();
+  drawSpeechBubble();
 }
 
 // ---------- INPUT ----------
